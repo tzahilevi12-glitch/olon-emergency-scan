@@ -6,3 +6,6 @@ dist-server/
 !.env.example
 *.log
 .DS_Store
+
+# רשימת רחובות מקומית לבדיקה
+holon_streets_list.csv
