@@ -28,21 +28,79 @@ model Building {
   @@index([lat, lng])
 }
 
-/// זירת נפילה פעילה
+/// זירת נפילה (מוקד נפילה + גזרת סריקה)
 model Scene {
   id         String    @id @default(cuid())
   name       String
+  address    String?   // כתובת הנפילה
   centerLat  Float
   centerLng  Float
-  radius     Int       // 100 / 250 / 500
+  radius     Int?      // גזרה לפי רדיוס (מטרים). null = ללא רדיוס
+  streets    String[]  @default([]) // גזרה לפי רחובות
   createdBy  String
-  team       String
+  team       String    // תפקיד / צוות הפותח
   createdAt  DateTime  @default(now())
   updatedAt  DateTime  @updatedAt
   closedAt   DateTime?
 
+  // כוח מטפל במוקד
+  forceStatus     ForceStatus @default(NONE)
+  forceUnit       String?     // מספר ניידת
+  forceTeam       String?     // מספר ציוות
+  forceMembers    String?     // שמות השותפים
+  forceBy         String?     // מי שייך / דיווח
+  forceUpdatedAt  DateTime?
+
+  // זימון גורמים
+  eod   AgencyStatus @default(NOT_CALLED) // חבלן
+  mda   AgencyStatus @default(NOT_CALLED) // מד"א
+  fire  AgencyStatus @default(NOT_CALLED) // כב"ה
+  city  AgencyStatus @default(NOT_CALLED) // עירייה
+
+  // אישור חבלן – "האזור נסרק לאחר נפילה, אין חשש"
+  clearedAt  DateTime?
+  clearedBy  String?
+
   statuses BuildingStatus[]
   events   StatusEvent[]
+  log      SceneEvent[]
+}
+
+enum ForceStatus {
+  NONE     // זירה חמה – ללא כוח
+  ASSIGNED // כוח שובץ ובדרך
+  ARRIVED  // כוח במקום
+}
+
+enum AgencyStatus {
+  NOT_CALLED // לא זומן
+  EN_ROUTE   // זומן, בדרך
+  ON_SCENE   // במקום
+}
+
+/// יומן אירועי מוקד (שיוך כוח, זימון גורמים, אישור חבלן...)
+model SceneEvent {
+  id        String   @id @default(cuid())
+  sceneId   String
+  kind      String
+  text      String
+  actor     String
+  createdAt DateTime @default(now())
+
+  scene Scene @relation(fields: [sceneId], references: [id], onDelete: Cascade)
+
+  @@index([sceneId, createdAt])
+}
+
+/// צוותי שטח שהתחברו (לשיוך מהיר ע"י המפקד)
+model Team {
+  id         String   @id // unit|team
+  unit       String
+  teamNo     String
+  name       String
+  partner    String
+  lastSeenAt DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 }
 
 enum ScanStatus {
@@ -60,8 +118,10 @@ model BuildingStatus {
   tags       String[]
   note       String?
   reporter   String
-  team       String
-  updatedAt  DateTime   @default(now())
+  partner    String?
+  team       String      // מספר ציוות / "מפקד"
+  unit       String?     // מספר ניידת
+  updatedAt  DateTime    @default(now())
 
   scene    Scene    @relation(fields: [sceneId], references: [id], onDelete: Cascade)
   building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
@@ -79,7 +139,9 @@ model StatusEvent {
   tags       String[]
   note       String?
   reporter   String
+  partner    String?
   team       String
+  unit       String?
   createdAt  DateTime    @default(now())
 
   scene    Scene    @relation(fields: [sceneId], references: [id], onDelete: Cascade)

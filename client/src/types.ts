@@ -1,4 +1,7 @@
 export type Status = "SCANNING" | "CLEAR" | "DAMAGE";
+export type ForceStatus = "NONE" | "ASSIGNED" | "ARRIVED";
+export type AgencyStatus = "NOT_CALLED" | "EN_ROUTE" | "ON_SCENE";
+export type AgencyKey = "eod" | "mda" | "fire" | "city";
 
 export interface Building {
   id: string;
@@ -15,14 +18,28 @@ export interface Building {
 export interface Scene {
   id: string;
   name: string;
+  address: string | null;
   centerLat: number;
   centerLng: number;
-  radius: number;
+  radius: number | null;
+  streets: string[];
   createdBy: string;
   team: string;
   createdAt: string;
   updatedAt: string;
   closedAt: string | null;
+  forceStatus: ForceStatus;
+  forceUnit: string | null;
+  forceTeam: string | null;
+  forceMembers: string | null;
+  forceBy: string | null;
+  forceUpdatedAt: string | null;
+  eod: AgencyStatus;
+  mda: AgencyStatus;
+  fire: AgencyStatus;
+  city: AgencyStatus;
+  clearedAt: string | null;
+  clearedBy: string | null;
 }
 
 export interface StatusRow {
@@ -32,33 +49,71 @@ export interface StatusRow {
   tags: string[];
   note: string | null;
   reporter: string;
+  partner: string | null;
   team: string;
+  unit: string | null;
   updatedAt: string;
-  pending?: boolean; // עדכון אופטימי שטרם אושר בשרת
+  pending?: boolean;
 }
 
 export interface HistoryEvent {
   id: string;
-  buildingId?: string;
   status: Status | null;
   tags: string[];
   note: string | null;
   reporter: string;
+  partner: string | null;
   team: string;
+  unit: string | null;
   createdAt: string;
 }
 
-export interface User {
-  name: string;
-  team: string;
+export interface SceneLogEvent {
+  id: string;
+  kind: string;
+  text: string;
+  actor: string;
+  createdAt: string;
 }
 
-export const RADII = [100, 250, 500] as const;
+export interface Team {
+  id: string;
+  unit: string;
+  teamNo: string;
+  name: string;
+  partner: string;
+  lastSeenAt: string;
+}
+
+/** משתמש מחובר: מפקד כוח או צוות שטח */
+export type Profile =
+  | { role: "commander"; name: string }
+  | { role: "field"; name: string; partner: string; team: string; unit: string };
+
+export const RADII = [100, 200, 300, 500] as const;
 export const DAMAGE_TAGS = ["הדף / זכוכיות", "רסיסים", "פגיעה במבנה", "לכודים / נפגעים", "דליפת גז / חשמל"];
 
-export const STATUS_META: Record<Status | "NONE", { label: string; short: string; emoji: string; color: string }> = {
-  NONE: { label: "טרם נסרק", short: "טרם נסרק", emoji: "⚪", color: "#e5e7eb" },
-  SCANNING: { label: "בתהליך סריקה כעת", short: "בסריקה", emoji: "🟡", color: "#facc15" },
-  CLEAR: { label: "נסרק — ללא חריג", short: "נסרק", emoji: "🟢", color: "#22c55e" },
-  DAMAGE: { label: "פגיעה ממשית / חריג", short: "חריג", emoji: "🔴", color: "#ef4444" },
+export const AGENCIES: { key: AgencyKey; label: string; icon: string }[] = [
+  { key: "eod", label: "חבלן", icon: "💣" },
+  { key: "mda", label: "מד\"א", icon: "🚑" },
+  { key: "fire", label: "כב\"ה", icon: "🚒" },
+  { key: "city", label: "עירייה", icon: "🏛️" },
+];
+export const AGENCY_STATUS: Record<AgencyStatus, { label: string; short: string }> = {
+  NOT_CALLED: { label: "לא זומן", short: "לא זומן" },
+  EN_ROUTE: { label: "זומן – בדרך", short: "בדרך" },
+  ON_SCENE: { label: "במקום", short: "במקום" },
 };
+
+/** מצב בניין בגזרה: NONE = ממתין לסריקה (צהוב) */
+export const STATUS_META: Record<Status | "NONE", { label: string; short: string; emoji: string; color: string }> = {
+  NONE: { label: "ממתין לסריקה", short: "ממתין", emoji: "🟡", color: "#facc15" },
+  SCANNING: { label: "בסריקה כעת", short: "בסריקה", emoji: "🔵", color: "#3b82f6" },
+  CLEAR: { label: "נסרק — תקין", short: "נסרק", emoji: "🟢", color: "#22c55e" },
+  DAMAGE: { label: "חריג / נזק", short: "חריג", emoji: "🔴", color: "#ef4444" },
+};
+
+export const CLEARANCE_TEXT = "האזור נסרק לאחר נפילה, אין חשש";
+
+export const profileLabel = (p: Profile) =>
+  p.role === "commander" ? `מפקד ${p.name}` : `${p.unit} · ציוות ${p.team}`;

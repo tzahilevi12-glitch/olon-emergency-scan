@@ -5,6 +5,7 @@ import { addressLabel, normalizeHe } from "./geo";
 interface Props {
   buildings: Building[];
   onSelect(b: Building): void;
+  placeholder?: string;
 }
 
 interface StreetEntry {
@@ -16,7 +17,7 @@ interface StreetEntry {
 type Result = { kind: "building"; b: Building; text: string; sub?: string } | { kind: "street"; s: StreetEntry };
 
 /** חיפוש מהיר: "סוקולוב 12", "סוקו 1", "שופרסל" */
-export function SearchBar({ buildings, onSelect }: Props) {
+export function SearchBar({ buildings, onSelect, placeholder }: Props) {
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const [hi, setHi] = useState(0);
@@ -117,7 +118,7 @@ export function SearchBar({ buildings, onSelect }: Props) {
         type="search"
         inputMode="search"
         enterKeyHint="search"
-        placeholder="חיפוש רחוב ומספר בית בחולון…"
+        placeholder={placeholder ?? "חיפוש רחוב ומספר בית בחולון…"}
         value={q}
         onChange={(e) => {
           setQ(e.target.value);

@@ -1,6 +1,6 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import express from "express";
-import { ScanStatus } from "@prisma/client";
+import { AgencyStatus, ScanStatus } from "@prisma/client";
 import { prisma } from "./db.js";
 import { getBuildingsPayload, importBuildings } from "./buildings.js";
 import { parseAddressFile } from "./addressParser.js";
@@ -8,10 +8,15 @@ import { addSseClient, broadcast, sseClientCount } from "./sync.js";
 
 export const api = Router();
 
-export const RADII = [100, 250, 500] as const;
+export const RADII = [100, 200, 300, 500] as const;
 export const DAMAGE_TAGS = ["הדף / זכוכיות", "רסיסים", "פגיעה במבנה", "לכודים / נפגעים", "דליפת גז / חשמל"];
+export const AGENCIES = { eod: "חבלן", mda: "מד\"א", fire: "כב\"ה", city: "עירייה" } as const;
+type AgencyKey = keyof typeof AGENCIES;
+const AGENCY_STATUS_LABEL: Record<AgencyStatus, string> = { NOT_CALLED: "לא זומן", EN_ROUTE: "זומן – בדרך", ON_SCENE: "במקום" };
 /** סטטוס "בסריקה" נחשב תפוס לצוות אחר רק אם עודכן בטווח הזמן הזה */
 const SCANNING_LOCK_MS = 20 * 60 * 1000;
+const MIN_RADIUS = 20;
+const MAX_RADIUS = 2000;
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
 const h = (fn: Handler) => (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
@@ -28,11 +33,53 @@ const str = (v: unknown, max = 200): string | null => {
   return s.length ? s : null;
 };
 
-function requireUser(body: any) {
-  const reporter = str(body?.reporter, 80);
-  const team = str(body?.team, 40);
-  if (!reporter || !team) throw new HttpError(400, "חסר שם מדווח או מספר צוות");
-  return { reporter, team };
+/** זהות המדווח: מפקד כוח או צוות שטח */
+interface Actor {
+  role: "commander" | "field";
+  name: string;
+  partner: string | null;
+  team: string;
+  unit: string | null;
+  label: string;
+}
+
+function requireActor(body: any, role?: "commander"): Actor {
+  const a = body?.actor ?? {};
+  const name = str(a.name, 80);
+  if (!name) throw new HttpError(400, "חסר שם מדווח – יש להתחבר מחדש");
+  if (a.role === "commander") {
+    return { role: "commander", name, partner: null, team: "מפקד", unit: null, label: `מפקד ${name}` };
+  }
+  if (role === "commander") throw new HttpError(403, "פעולה זו מותרת למפקד הכוח בלבד");
+  const partner = str(a.partner, 80);
+  const team = str(a.team, 40);
+  const unit = str(a.unit, 40);
+  if (!partner || !team || !unit) throw new HttpError(400, "פרטי הצוות חסרים – יש להתחבר מחדש");
+  return { role: "field", name, partner, team, unit, label: `${unit} · ציוות ${team} (${name}, ${partner})` };
+}
+
+function parseSector(body: any, partial = false) {
+  const out: { radius?: number | null; streets?: string[] } = {};
+  if (body?.radius !== undefined) {
+    if (body.radius === null || body.radius === 0 || body.radius === "") out.radius = null;
+    else {
+      const r = Math.round(Number(body.radius));
+      if (!Number.isFinite(r) || r < MIN_RADIUS || r > MAX_RADIUS)
+        throw new HttpError(400, `רדיוס חייב להיות בין ${MIN_RADIUS} ל-${MAX_RADIUS} מטר`);
+      out.radius = r;
+    }
+  }
+  if (body?.streets !== undefined) {
+    if (!Array.isArray(body.streets)) throw new HttpError(400, "רשימת רחובות לא תקינה");
+    out.streets = [...new Set(body.streets.map((x: unknown) => str(x, 80)).filter(Boolean) as string[])].slice(0, 60);
+  }
+  if (!partial && !out.radius && !(out.streets?.length))
+    throw new HttpError(400, "יש להגדיר גזרת סריקה: רדיוס, רחובות או שניהם");
+  return out;
+}
+
+async function logScene(sceneId: string, kind: string, text: string, actor: Actor) {
+  await prisma.sceneEvent.create({ data: { sceneId, kind, text, actor: actor.label } });
 }
 
 api.get("/health", h(async (_req, res) => {
@@ -41,7 +88,7 @@ api.get("/health", h(async (_req, res) => {
 }));
 
 api.get("/config", (_req, res) => {
-  res.json({ radii: RADII, damageTags: DAMAGE_TAGS, importProtected: !!process.env.ADMIN_TOKEN });
+  res.json({ radii: RADII, damageTags: DAMAGE_TAGS, agencies: AGENCIES, importProtected: !!process.env.ADMIN_TOKEN });
 });
 
 /* ---------- בניינים ---------- */
@@ -76,12 +123,26 @@ api.post(
   })
 );
 
-/* ---------- זירות ---------- */
+/* ---------- זירות / מוקדי נפילה ---------- */
 
 const sceneSelect = {
-  id: true, name: true, centerLat: true, centerLng: true, radius: true,
+  id: true, name: true, address: true, centerLat: true, centerLng: true, radius: true, streets: true,
   createdBy: true, team: true, createdAt: true, updatedAt: true, closedAt: true,
+  forceStatus: true, forceUnit: true, forceTeam: true, forceMembers: true, forceBy: true, forceUpdatedAt: true,
+  eod: true, mda: true, fire: true, city: true, clearedAt: true, clearedBy: true,
 } as const;
+
+const statusSelect = {
+  sceneId: true, buildingId: true, status: true, tags: true, note: true,
+  reporter: true, partner: true, team: true, unit: true, updatedAt: true,
+} as const;
+
+async function getOpenScene(id: string) {
+  const scene = await prisma.scene.findUnique({ where: { id }, select: { id: true, closedAt: true, name: true } });
+  if (!scene) throw new HttpError(404, "הזירה לא נמצאה");
+  if (scene.closedAt) throw new HttpError(409, "הזירה סגורה");
+  return scene;
+}
 
 api.get("/scenes", h(async (req, res) => {
   const all = req.query.all === "1";
@@ -95,34 +156,37 @@ api.get("/scenes", h(async (req, res) => {
 }));
 
 api.post("/scenes", h(async (req, res) => {
-  const { reporter, team } = requireUser(req.body);
+  const actor = requireActor(req.body, "commander");
   const lat = Number(req.body?.lat);
   const lng = Number(req.body?.lng);
-  const radius = Number(req.body?.radius);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw new HttpError(400, "מיקום לא תקין");
-  if (!RADII.includes(radius as any)) throw new HttpError(400, "רדיוס לא תקין");
-  const name = str(req.body?.name, 120) ?? `זירה ${new Date().toLocaleTimeString("he-IL", { timeZone: "Asia/Jerusalem", hour: "2-digit", minute: "2-digit" })}`;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw new HttpError(400, "מיקום נפילה לא תקין");
+  const sector = parseSector(req.body);
+  const address = str(req.body?.address, 120);
+  const name = str(req.body?.name, 120) ?? (address ? `נפילה – ${address}` : "מוקד נפילה");
   const scene = await prisma.scene.create({
-    data: { name, centerLat: lat, centerLng: lng, radius, createdBy: reporter, team },
+    data: {
+      name, address, centerLat: lat, centerLng: lng,
+      radius: sector.radius ?? null, streets: sector.streets ?? [],
+      createdBy: actor.name, team: actor.team,
+    },
     select: sceneSelect,
   });
+  await logScene(scene.id, "open", `נפתח מוקד נפילה: ${name}`, actor);
   broadcast("change", { sceneId: scene.id });
   res.status(201).json(scene);
 }));
 
 api.patch("/scenes/:id", h(async (req, res) => {
-  requireUser(req.body);
+  const actor = requireActor(req.body, "commander");
+  const id = String(req.params.id);
   const data: any = {};
-  if (req.body?.radius !== undefined) {
-    const r = Number(req.body.radius);
-    if (!RADII.includes(r as any)) throw new HttpError(400, "רדיוס לא תקין");
-    data.radius = r;
-  }
+  Object.assign(data, parseSector(req.body, true));
   if (req.body?.name !== undefined) {
     const n = str(req.body.name, 120);
     if (!n) throw new HttpError(400, "שם זירה ריק");
     data.name = n;
   }
+  if (req.body?.address !== undefined) data.address = str(req.body.address, 120);
   if (req.body?.lat !== undefined && req.body?.lng !== undefined) {
     const lat = Number(req.body.lat), lng = Number(req.body.lng);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) throw new HttpError(400, "מיקום לא תקין");
@@ -130,9 +194,107 @@ api.patch("/scenes/:id", h(async (req, res) => {
     data.centerLng = lng;
   }
   if (req.body?.closed !== undefined) data.closedAt = req.body.closed ? new Date() : null;
-  const scene = await prisma.scene.update({ where: { id: String(req.params.id) }, data, select: sceneSelect });
-  broadcast("change", { sceneId: scene.id });
+  const cur = await prisma.scene.findUnique({ where: { id }, select: { radius: true, streets: true } });
+  if (!cur) throw new HttpError(404, "הזירה לא נמצאה");
+  const radius = data.radius !== undefined ? data.radius : cur.radius;
+  const streets = data.streets !== undefined ? data.streets : cur.streets;
+  if (!radius && !streets.length) throw new HttpError(400, "יש להגדיר גזרת סריקה: רדיוס, רחובות או שניהם");
+  const scene = await prisma.scene.update({ where: { id }, data, select: sceneSelect });
+  await logScene(id, req.body?.closed ? "close" : "edit", req.body?.closed ? "הזירה נסגרה" : "הגזרה / פרטי הזירה עודכנו", actor);
+  broadcast("change", { sceneId: id });
   res.json(scene);
+}));
+
+/** כוח מטפל: שיוך ע"י מפקד / "הגעתי למוקד" ע"י צוות / ביטול */
+api.post("/scenes/:id/force", h(async (req, res) => {
+  const id = String(req.params.id);
+  const action = req.body?.action;
+  const actor = requireActor(req.body, action === "arrive" ? undefined : "commander");
+  await getOpenScene(id);
+  let data: any;
+  let text: string;
+  if (action === "arrive") {
+    if (actor.role === "field") {
+      data = {
+        forceStatus: "ARRIVED", forceUnit: actor.unit, forceTeam: actor.team,
+        forceMembers: `${actor.name}, ${actor.partner}`,
+      };
+    } else {
+      // מפקד מסמן שהכוח המשויך הגיע
+      data = { forceStatus: "ARRIVED" };
+    }
+    text = actor.role === "field" ? `הכוח הגיע למוקד: ${actor.label}` : "המפקד סימן: הכוח הגיע למוקד";
+  } else if (action === "assign") {
+    const unit = str(req.body?.unit, 40);
+    const team = str(req.body?.team, 40);
+    const members = str(req.body?.members, 120);
+    if (!unit && !team) throw new HttpError(400, "יש להזין מספר ניידת או מספר ציוות");
+    const arrived = !!req.body?.arrived;
+    data = { forceStatus: arrived ? "ARRIVED" : "ASSIGNED", forceUnit: unit, forceTeam: team, forceMembers: members };
+    text = `${arrived ? "שויך כוח (במקום)" : "שוגר כוח"}: ${[unit, team && `ציוות ${team}`, members].filter(Boolean).join(" · ")}`;
+  } else if (action === "clear") {
+    data = { forceStatus: "NONE", forceUnit: null, forceTeam: null, forceMembers: null };
+    text = "שיוך הכוח בוטל – הזירה ללא כוח";
+  } else throw new HttpError(400, "פעולה לא תקינה");
+  const scene = await prisma.scene.update({
+    where: { id },
+    data: { ...data, forceBy: actor.label, forceUpdatedAt: new Date() },
+    select: sceneSelect,
+  });
+  await logScene(id, "force", text, actor);
+  broadcast("change", { sceneId: id });
+  res.json(scene);
+}));
+
+/** זימון גורמים: חבלן / מד"א / כב"ה / עירייה */
+api.post("/scenes/:id/agency", h(async (req, res) => {
+  const id = String(req.params.id);
+  const actor = requireActor(req.body);
+  const agency = req.body?.agency as AgencyKey;
+  const status = req.body?.status as AgencyStatus;
+  if (!(agency in AGENCIES)) throw new HttpError(400, "גורם לא תקין");
+  if (!Object.values(AgencyStatus).includes(status)) throw new HttpError(400, "סטטוס לא תקין");
+  await getOpenScene(id);
+  const scene = await prisma.scene.update({ where: { id }, data: { [agency]: status }, select: sceneSelect });
+  await logScene(id, "agency", `${AGENCIES[agency]}: ${AGENCY_STATUS_LABEL[status]}`, actor);
+  broadcast("change", { sceneId: id });
+  res.json(scene);
+}));
+
+/** אישור חבלן – האזור נסרק לאחר נפילה, אין חשש */
+api.post("/scenes/:id/clearance", h(async (req, res) => {
+  const id = String(req.params.id);
+  const actor = requireActor(req.body, "commander");
+  await getOpenScene(id);
+  const cleared = req.body?.cleared !== false;
+  const scene = await prisma.scene.update({
+    where: { id },
+    data: cleared ? { clearedAt: new Date(), clearedBy: actor.name } : { clearedAt: null, clearedBy: null },
+    select: sceneSelect,
+  });
+  await logScene(id, "clearance", cleared ? "אישור חבלן: האזור נסרק לאחר נפילה, אין חשש" : "אישור החבלן בוטל", actor);
+  broadcast("change", { sceneId: id });
+  res.json(scene);
+}));
+
+api.get("/scenes/:id/log", h(async (req, res) => {
+  const events = await prisma.sceneEvent.findMany({
+    where: { sceneId: String(req.params.id) },
+    orderBy: { createdAt: "desc" },
+    take: 100,
+  });
+  res.json(events);
+}));
+
+/* ---------- צוותים ---------- */
+
+api.post("/teams/heartbeat", h(async (req, res) => {
+  const actor = requireActor(req.body);
+  if (actor.role !== "field") return res.json({ ok: true });
+  const id = `${actor.unit}|${actor.team}`;
+  const data = { unit: actor.unit!, teamNo: actor.team, name: actor.name, partner: actor.partner!, lastSeenAt: new Date() };
+  await prisma.team.upsert({ where: { id }, create: { id, ...data }, update: data });
+  res.json({ ok: true });
 }));
 
 /* ---------- סנכרון ---------- */
@@ -144,10 +306,10 @@ api.patch("/scenes/:id", h(async (req, res) => {
 api.get("/sync", h(async (req, res) => {
   const serverTime = Date.now();
   const sinceMs = Number(req.query.since) || 0;
-  // חפיפה קטנה כדי לא לפספס טרנזקציות שנכתבו במקביל
   const since = new Date(Math.max(0, sinceMs - 5000));
   const full = sinceMs === 0;
-  const [scenes, statuses] = await Promise.all([
+  const teamsSince = new Date(Date.now() - 12 * 3600 * 1000);
+  const [scenes, statuses, teams] = await Promise.all([
     prisma.scene.findMany({
       where: full ? { closedAt: null } : { updatedAt: { gte: since } },
       select: sceneSelect,
@@ -156,25 +318,33 @@ api.get("/sync", h(async (req, res) => {
       where: full
         ? { scene: { closedAt: null }, status: { not: null } }
         : { updatedAt: { gte: since } },
-      select: {
-        sceneId: true, buildingId: true, status: true, tags: true, note: true,
-        reporter: true, team: true, updatedAt: true,
-      },
+      select: statusSelect,
+    }),
+    prisma.team.findMany({
+      where: full ? { lastSeenAt: { gte: teamsSince } } : { updatedAt: { gte: since } },
+      orderBy: { lastSeenAt: "desc" },
     }),
   ]);
-  res.json({ serverTime, full, scenes, statuses });
+  res.json({ serverTime, full, scenes, statuses, teams });
 }));
 
-api.get("/events", (req, res) => {
+api.get("/events", (_req, res) => {
   addSseClient(res);
 });
 
 /* ---------- סטטוס בניין ---------- */
 
-api.post("/scenes/:sceneId/buildings/:buildingId/status", h(async (req, res) => {
-  const { reporter, team } = requireUser(req.body);
-  const sceneId = String(req.params.sceneId);
+/**
+ * עדכון סטטוס בניין. בניין יכול להשתייך לכמה גזרות (נפילות סמוכות) –
+ * הסטטוס נכתב לכל הזירות הפתוחות שנשלחו ב-sceneIds.
+ */
+api.post("/buildings/:buildingId/status", h(async (req, res) => {
+  const actor = requireActor(req.body);
   const buildingId = String(req.params.buildingId);
+  const sceneIds: string[] = Array.isArray(req.body?.sceneIds)
+    ? [...new Set(req.body.sceneIds.map(String))].slice(0, 20) as string[]
+    : [];
+  if (!sceneIds.length) throw new HttpError(400, "הבניין אינו בגזרת סריקה של זירה פתוחה");
   const raw = req.body?.status;
   const status: ScanStatus | null = raw === null || raw === "NONE" ? null : (raw as ScanStatus);
   if (status !== null && !Object.values(ScanStatus).includes(status)) throw new HttpError(400, "סטטוס לא תקין");
@@ -185,68 +355,63 @@ api.post("/scenes/:sceneId/buildings/:buildingId/status", h(async (req, res) => 
   const note = status === null ? null : str(req.body?.note, 1000);
   const force = !!req.body?.force;
 
-  const [scene, building] = await Promise.all([
-    prisma.scene.findUnique({ where: { id: sceneId }, select: { id: true, closedAt: true } }),
+  const [scenes, building] = await Promise.all([
+    prisma.scene.findMany({ where: { id: { in: sceneIds }, closedAt: null }, select: { id: true } }),
     prisma.building.findUnique({ where: { id: buildingId }, select: { id: true } }),
   ]);
-  if (!scene) throw new HttpError(404, "הזירה לא נמצאה");
-  if (scene.closedAt) throw new HttpError(409, "הזירה סגורה – לא ניתן לעדכן");
   if (!building) throw new HttpError(404, "הבניין לא נמצא");
+  if (!scenes.length) throw new HttpError(409, "הזירה נסגרה – לא ניתן לעדכן");
+  const ids = scenes.map((s) => s.id);
 
-  const result = await prisma.$transaction(async (tx) => {
-    const current = await tx.buildingStatus.findUnique({
-      where: { sceneId_buildingId: { sceneId, buildingId } },
-    });
-    // מניעת כפילויות: צוות אחר כבר סורק את הבניין
-    if (
-      !force &&
-      status === ScanStatus.SCANNING &&
-      current?.status === ScanStatus.SCANNING &&
-      current.team !== team &&
-      Date.now() - current.updatedAt.getTime() < SCANNING_LOCK_MS
-    ) {
-      throw new HttpError(409, `הבניין כבר בסריקה ע"י צוות ${current.team} (${current.reporter})`, {
-        conflict: { team: current.team, reporter: current.reporter, updatedAt: current.updatedAt },
-      });
+  const rows = await prisma.$transaction(async (tx) => {
+    const current = await tx.buildingStatus.findMany({ where: { buildingId, sceneId: { in: ids } } });
+    const busy = current.find(
+      (c) =>
+        c.status === ScanStatus.SCANNING &&
+        (c.team !== actor.team || c.unit !== actor.unit) &&
+        Date.now() - c.updatedAt.getTime() < SCANNING_LOCK_MS
+    );
+    if (!force && status === ScanStatus.SCANNING && busy) {
+      throw new HttpError(
+        409,
+        `הבניין כבר בסריקה ע"י ${busy.unit ? busy.unit + " · " : ""}ציוות ${busy.team} (${busy.reporter})`,
+        { conflict: { team: busy.team, unit: busy.unit, reporter: busy.reporter, updatedAt: busy.updatedAt } }
+      );
     }
     const now = new Date();
-    const data = { status, tags, note, reporter, team, updatedAt: now };
-    const row = await tx.buildingStatus.upsert({
-      where: { sceneId_buildingId: { sceneId, buildingId } },
-      create: { sceneId, buildingId, ...data },
-      update: data,
-      select: {
-        sceneId: true, buildingId: true, status: true, tags: true, note: true,
-        reporter: true, team: true, updatedAt: true,
-      },
-    });
-    await tx.statusEvent.create({ data: { sceneId, buildingId, status, tags, note, reporter, team, createdAt: now } });
-    await tx.scene.update({ where: { id: sceneId }, data: { updatedAt: now } });
-    return row;
+    const data = {
+      status, tags, note, reporter: actor.name, partner: actor.partner, team: actor.team, unit: actor.unit, updatedAt: now,
+    };
+    const out = [];
+    for (const sceneId of ids) {
+      out.push(
+        await tx.buildingStatus.upsert({
+          where: { sceneId_buildingId: { sceneId, buildingId } },
+          create: { sceneId, buildingId, ...data },
+          update: data,
+          select: statusSelect,
+        })
+      );
+      await tx.statusEvent.create({
+        data: { sceneId, buildingId, status, tags, note, reporter: actor.name, partner: actor.partner, team: actor.team, unit: actor.unit, createdAt: now },
+      });
+    }
+    await tx.scene.updateMany({ where: { id: { in: ids } }, data: { updatedAt: now } });
+    return out;
   });
-  broadcast("change", { sceneId, buildingId });
-  res.json(result);
+  broadcast("change", { buildingId });
+  res.json(rows);
 }));
 
-api.get("/scenes/:sceneId/buildings/:buildingId/history", h(async (req, res) => {
+api.get("/buildings/:buildingId/history", h(async (req, res) => {
+  const sceneIds = String(req.query.scenes ?? "").split(",").filter(Boolean);
   const events = await prisma.statusEvent.findMany({
-    where: { sceneId: String(req.params.sceneId), buildingId: String(req.params.buildingId) },
+    where: { buildingId: String(req.params.buildingId), ...(sceneIds.length ? { sceneId: { in: sceneIds } } : {}) },
     orderBy: { createdAt: "desc" },
-    take: 50,
-    select: { id: true, status: true, tags: true, note: true, reporter: true, team: true, createdAt: true },
-  });
-  res.json(events);
-}));
-
-/** יומן אירועים של הזירה כולה (לחמ"ל) */
-api.get("/scenes/:sceneId/log", h(async (req, res) => {
-  const events = await prisma.statusEvent.findMany({
-    where: { sceneId: String(req.params.sceneId) },
-    orderBy: { createdAt: "desc" },
-    take: 100,
+    take: 60,
+    distinct: ["createdAt", "status"],
     select: {
-      id: true, buildingId: true, status: true, tags: true, note: true,
-      reporter: true, team: true, createdAt: true,
+      id: true, status: true, tags: true, note: true, reporter: true, partner: true, team: true, unit: true, createdAt: true,
     },
   });
   res.json(events);

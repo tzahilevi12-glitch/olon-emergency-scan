@@ -79,3 +79,54 @@ export function timeAgo(iso: string): string {
 
 export const navUrl = (lat: number, lng: number) => `https://waze.com/ul?ll=${lat},${lng}&navigate=yes`;
 export const mapsUrl = (lat: number, lng: number) => `https://maps.google.com/?q=${lat},${lng}`;
+
+/* ---------- גזרות סריקה ---------- */
+
+export interface SectorDef {
+  centerLat: number;
+  centerLng: number;
+  radius: number | null;
+  streets: string[];
+}
+
+/** כל המבנים בגזרה: בתוך הרדיוס ∪ ברחובות שנבחרו */
+export function sectorMembers(buildings: Building[], s: SectorDef) {
+  const out: { b: Building; d: number; byRadius: boolean }[] = [];
+  const streets = new Set(s.streets);
+  const r = s.radius ?? 0;
+  const dLat = r / 111000 + 0.0005;
+  const dLng = r / (111000 * Math.cos((s.centerLat * Math.PI) / 180)) + 0.0005;
+  for (const b of buildings) {
+    const near = r > 0 && Math.abs(b.lat - s.centerLat) <= dLat && Math.abs(b.lng - s.centerLng) <= dLng;
+    const d = near || (b.street && streets.has(b.street)) ? distanceM(s.centerLat, s.centerLng, b.lat, b.lng) : Infinity;
+    const inRadius = near && d <= r;
+    if (inRadius || (b.street && streets.has(b.street))) out.push({ b, d, byRadius: inRadius });
+  }
+  return out.sort((a, b) => a.d - b.d);
+}
+
+/** מעטפת קמורה (Monotone chain) – לציור גזרת רחובות על המפה */
+export function convexHull(points: [number, number][]): [number, number][] {
+  const pts = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (pts.length < 3) return pts;
+  const cross = (o: number[], a: number[], b: number[]) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lower: [number, number][] = [];
+  for (const p of pts) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+    lower.push(p);
+  }
+  const upper: [number, number][] = [];
+  for (let i = pts.length - 1; i >= 0; i--) {
+    const p = pts[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+    upper.push(p);
+  }
+  upper.pop();
+  lower.pop();
+  return lower.concat(upper);
+}
+
+export const sortByAddress = (a: Building, b: Building) =>
+  (a.street ?? "￿").localeCompare(b.street ?? "￿", "he") ||
+  (a.houseNum ?? 1e9) - (b.houseNum ?? 1e9) ||
+  (a.houseNumber ?? "").localeCompare(b.houseNumber ?? "", "he");

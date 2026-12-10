@@ -1,57 +1,56 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Building, Scene, Status, StatusRow, User } from "./types";
-import { MapView, type BaseLayer, type MapHandle } from "./MapView";
+import type { AgencyKey, AgencyStatus, Building, Profile, Scene, Status, StatusRow } from "./types";
+import { profileLabel } from "./types";
+import { MapView, type BaseLayer, type DraftSector, type MapHandle } from "./MapView";
 import { SearchBar } from "./SearchBar";
-import { LoginModal } from "./LoginModal";
+import { LoginScreen } from "./LoginScreen";
 import { BuildingSheet } from "./BuildingSheet";
-import { SceneSheet } from "./SceneSheet";
+import { FallCard } from "./FallCard";
+import { SceneEditor, type SceneDraft } from "./SceneEditor";
+import { CommandPanel, forceLabel } from "./CommandPanel";
 import { ListView } from "./ListView";
 import { ImportModal } from "./ImportModal";
-import { ApiError, createScene, fetchBuildings, fetchConfig, setStatus, updateScene } from "./api";
+import {
+  ApiError, createScene, fetchBuildings, fetchConfig, heartbeat, setAgency, setBuildingStatus, setClearance,
+  setForce, updateScene,
+} from "./api";
 import {
   applyOptimistic, confirmStatus, revertOptimistic, setBuildingsChangedHandler, startSync, statusKey, syncNow,
   upsertScene, useSync,
 } from "./store";
-import { addressLabel, buildingsInRadius, fmtTime, nearestAddressed } from "./geo";
-import { buildWhatsAppText, computeStats, copyText } from "./whatsapp";
+import { addressLabel, fmtTime, nearestAddressed, sectorMembers } from "./geo";
+import { computeStats, sceneStatus, unionMembers, useOps } from "./ops";
+import { buildCommanderSummary, copyText } from "./whatsapp";
 
-const LS = {
-  user: "hs.user",
-  scene: "hs.activeScene",
-  layer: "hs.layer",
-  labels: "hs.labels",
-};
+const LS = { profile: "hs.profile", layer: "hs.layer", labels: "hs.labels", scope: "hs.scope" };
 
-const loadUser = (): User | null => {
+const loadProfile = (): Profile | null => {
   try {
-    const u = JSON.parse(localStorage.getItem(LS.user) ?? "null");
-    return u?.name && u?.team ? u : null;
+    const p = JSON.parse(localStorage.getItem(LS.profile) ?? "null");
+    if (p?.role === "commander" && p.name) return p;
+    if (p?.role === "field" && p.name && p.partner && p.team && p.unit) return p;
+    return null;
   } catch {
     return null;
   }
 };
 
-interface Draft {
-  lat: number;
-  lng: number;
-  radius: number;
-  name: string;
-}
-
 export function App() {
-  const [user, setUser] = useState<User | null>(loadUser);
-  const [editUser, setEditUser] = useState(false);
+  const [profile, setProfile] = useState<Profile | null>(loadProfile);
+  const [editProfile, setEditProfile] = useState(false);
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const sync = useSync();
-  const [activeSceneId, setActiveSceneId] = useState<string | null>(() => localStorage.getItem(LS.scene));
-  const [view, setView] = useState<"map" | "list">("map");
+  const ops = useOps(buildings, sync.scenes, sync.statuses);
+  const [scope, setScope] = useState<string>(() => localStorage.getItem(LS.scope) ?? "all");
+  const [view, setView] = useState<"map" | "panel">("map");
   const [baseLayer, setBaseLayer] = useState<BaseLayer>(() => (localStorage.getItem(LS.layer) as BaseLayer) || "sat");
   const [labelsOverlay, setLabelsOverlay] = useState(() => localStorage.getItem(LS.labels) !== "0");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [editScene, setEditScene] = useState(false);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [openSceneId, setOpenSceneId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<SceneDraft | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [scenesSheet, setScenesSheet] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importProtected, setImportProtected] = useState(false);
@@ -59,6 +58,7 @@ export function App() {
   const [isWide, setIsWide] = useState(() => window.matchMedia("(min-width: 900px)").matches);
   const mapRef = useRef<MapHandle>(null);
   const toastTimer = useRef<number>(0);
+  const isCmd = profile?.role === "commander";
 
   const showToast = useCallback((text: string, kind?: "err" | "ok") => {
     setToast({ text, kind });
@@ -89,89 +89,94 @@ export function App() {
 
   useEffect(() => localStorage.setItem(LS.layer, baseLayer), [baseLayer]);
   useEffect(() => localStorage.setItem(LS.labels, labelsOverlay ? "1" : "0"), [labelsOverlay]);
+  useEffect(() => localStorage.setItem(LS.scope, scope), [scope]);
 
-  /* ---------- זירה פעילה ---------- */
-  const openScenes = useMemo(
-    () => [...sync.scenes.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    [sync.scenes]
-  );
-  const activeScene: Scene | null = (activeSceneId && sync.scenes.get(activeSceneId)) || null;
-
+  // דופק צוות שטח – לרשימת הצוותים הזמינים אצל המפקד
   useEffect(() => {
-    if (!sync.lastSync) return;
-    if (activeSceneId && sync.scenes.has(activeSceneId)) return;
-    const next = openScenes[0]?.id ?? null;
-    if (next !== activeSceneId) setActiveSceneId(next);
-  }, [sync.lastSync, sync.scenes, activeSceneId, openScenes]);
+    if (profile?.role !== "field") return;
+    const beat = () => heartbeat(profile).catch(() => {});
+    beat();
+    const t = setInterval(beat, 60000);
+    return () => clearInterval(t);
+  }, [profile]);
 
+  // זירה שנסגרה – חזרה לתצוגת כל העיר
   useEffect(() => {
-    if (activeSceneId) localStorage.setItem(LS.scene, activeSceneId);
-    else localStorage.removeItem(LS.scene);
-  }, [activeSceneId]);
+    if (sync.lastSync && scope !== "all" && !sync.scenes.has(scope)) setScope("all");
+    if (openSceneId && sync.lastSync && !sync.scenes.has(openSceneId)) setOpenSceneId(null);
+  }, [sync.lastSync, sync.scenes, scope, openSceneId]);
 
-  // בפתיחת האפליקציה – למקד את המפה על הזירה הפעילה
-  const didInitialFit = useRef(false);
+  // בפתיחה – למקד את המפה על מוקדי הנפילה
+  const didFit = useRef(false);
   useEffect(() => {
-    if (didInitialFit.current || !activeScene) return;
-    didInitialFit.current = true;
-    setTimeout(() => mapRef.current?.fitScene(activeScene), 100);
-  }, [activeScene]);
+    if (didFit.current || !ops.scenes.length || !buildings.length) return;
+    didFit.current = true;
+    setTimeout(() => {
+      const s = scope !== "all" ? sync.scenes.get(scope) : null;
+      if (s) mapRef.current?.fitScene(s);
+      else if (ops.scenes.length === 1) mapRef.current?.fitScene(ops.scenes[0]);
+      else mapRef.current?.fitPoints(ops.scenes.map((x) => ({ lat: x.centerLat, lng: x.centerLng })));
+    }, 150);
+  }, [ops.scenes, buildings.length, scope, sync.scenes]);
 
-  const inScene = useMemo(
-    () =>
-      activeScene
-        ? buildingsInRadius(buildings, activeScene.centerLat, activeScene.centerLng, activeScene.radius).sort((a, b) => a.d - b.d)
-        : [],
-    [buildings, activeScene?.id, activeScene?.centerLat, activeScene?.centerLng, activeScene?.radius]
+  /* ---------- נגזרות ---------- */
+  const scopeScene = scope !== "all" ? sync.scenes.get(scope) ?? null : null;
+  const scopeMembers = useMemo(() => unionMembers(ops, scopeScene ? [scopeScene.id] : undefined), [ops, scopeScene]);
+  const statusOfScope = useCallback(
+    (id: string) => (scopeScene ? sceneStatus(sync.statuses, scopeScene.id, id) : ops.statusById.get(id)),
+    [scopeScene, sync.statuses, ops.statusById]
   );
-  const inSceneIds = useMemo(() => new Set(inScene.map((x) => x.b.id)), [inScene]);
-
-  const statusOf = useCallback(
-    (id: string) => (activeScene ? sync.statuses.get(statusKey(activeScene.id, id)) : undefined),
-    [sync.statuses, activeScene?.id]
+  const stats = useMemo(() => computeStats(scopeMembers, statusOfScope), [scopeMembers, statusOfScope]);
+  const sceneStats = useCallback(
+    (id: string) => computeStats(ops.members.get(id) ?? [], (bid) => sceneStatus(sync.statuses, id, bid)),
+    [ops.members, sync.statuses]
   );
-
-  // סטטוס לתצוגה במפה: הזירה הפעילה קודמת, אחריה זירות פתוחות אחרות
-  const statusById = useMemo(() => {
-    const m = new Map<string, StatusRow>();
-    for (const r of sync.statuses.values()) {
-      if (!r.status) continue;
-      if (r.sceneId === activeScene?.id || !m.has(r.buildingId)) m.set(r.buildingId, r);
-    }
-    return m;
-  }, [sync.statuses, activeScene?.id]);
-
-  const stats = useMemo(() => computeStats(inScene, statusOf), [inScene, statusOf]);
 
   const byId = useMemo(() => new Map(buildings.map((b) => [b.id, b])), [buildings]);
   const selected = selectedId ? byId.get(selectedId) ?? null : null;
+  const selectedScenes = selected ? (ops.buildingScenes.get(selected.id) ?? []).map((id) => sync.scenes.get(id)!).filter(Boolean) : [];
+  const openScene = openSceneId ? sync.scenes.get(openSceneId) ?? null : null;
+  const teams = useMemo(() => [...sync.teams.values()].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt)), [sync.teams]);
 
+  const draftSector: DraftSector | null =
+    draft && draft.lat !== null && draft.lng !== null
+      ? { lat: draft.lat, lng: draft.lng, radius: draft.radius, streets: draft.streets }
+      : null;
   const draftCount = useMemo(
-    () => (draft ? buildingsInRadius(buildings, draft.lat, draft.lng, draft.radius).length : 0),
-    [draft, buildings]
+    () =>
+      draftSector
+        ? sectorMembers(buildings, { centerLat: draftSector.lat, centerLng: draftSector.lng, radius: draftSector.radius, streets: draftSector.streets }).length
+        : 0,
+    [draftSector?.lat, draftSector?.lng, draftSector?.radius, draftSector?.streets, buildings]
   );
 
   /* ---------- פעולות ---------- */
   const doSetStatus = useCallback(
     async (b: Building, status: Status | null, extra?: { tags?: string[]; note?: string }, force = false): Promise<boolean> => {
-      if (!user || !activeScene) return false;
-      const sceneId = activeScene.id;
-      const prev = sync.statuses.get(statusKey(sceneId, b.id));
-      applyOptimistic({
-        sceneId, buildingId: b.id, status, tags: extra?.tags ?? [], note: extra?.note ?? null,
-        reporter: user.name, team: user.team, updatedAt: new Date().toISOString(),
-      });
-      try {
-        const row = await setStatus(sceneId, b.id, {
-          status, tags: extra?.tags, note: extra?.note, reporter: user.name, team: user.team, force,
+      if (!profile) return false;
+      const sceneIds = ops.buildingScenes.get(b.id) ?? [];
+      if (!sceneIds.length) {
+        showToast("המבנה אינו בגזרת סריקה פעילה", "err");
+        return false;
+      }
+      const prev = sceneIds.map((sceneId) => ({ sceneId, buildingId: b.id, row: sync.statuses.get(statusKey(sceneId, b.id)) }));
+      const now = new Date().toISOString();
+      const f = profile.role === "field" ? profile : null;
+      for (const sceneId of sceneIds)
+        applyOptimistic({
+          sceneId, buildingId: b.id, status, tags: extra?.tags ?? [], note: extra?.note ?? null,
+          reporter: profile.name, partner: f?.partner ?? null, team: f?.team ?? "מפקד", unit: f?.unit ?? null, updatedAt: now,
         });
-        confirmStatus(row);
-        if (status === "CLEAR") showToast(`🟢 ${addressLabel(b)} – נסרק`, "ok");
+      try {
+        const rows = await setBuildingStatus(profile, b.id, { sceneIds, status, tags: extra?.tags, note: extra?.note, force });
+        confirmStatus(rows);
+        if (status === "CLEAR") showToast(`🟢 ${addressLabel(b)} – נסרק תקין`, "ok");
         else if (status === "DAMAGE") showToast(`🔴 חריג נשמר: ${addressLabel(b)}`, "ok");
-        else if (status === null) showToast(`↩️ הסטטוס בוטל: ${addressLabel(b)}`);
+        else if (status === "SCANNING") showToast(`🔵 ${addressLabel(b)} – בסריקה`, "ok");
+        else showToast(`↩️ הסטטוס בוטל: ${addressLabel(b)}`);
         return true;
       } catch (e) {
-        revertOptimistic(sceneId, b.id, prev);
+        revertOptimistic(prev);
         if (e instanceof ApiError && e.status === 409 && e.data?.conflict) {
           if (confirm(`${e.message}\nלסמן בכל זאת שגם הצוות שלך סורק?`)) return doSetStatus(b, status, extra, true);
           return false;
@@ -180,138 +185,185 @@ export function App() {
         return false;
       }
     },
-    [user, activeScene, sync.statuses, showToast]
+    [profile, ops.buildingScenes, sync.statuses, showToast]
+  );
+
+  /** קריאה לשרת שמחזירה זירה מעודכנת */
+  const sceneAction = useCallback(
+    async (fn: () => Promise<Scene>, okText?: string) => {
+      try {
+        const s = await fn();
+        upsertScene(s);
+        if (okText) showToast(okText, "ok");
+        void syncNow();
+      } catch (e: any) {
+        showToast(e?.message ?? "שגיאה", "err");
+        throw e;
+      }
+    },
+    [showToast]
   );
 
   const startDraft = useCallback(
-    (lat: number, lng: number) => {
-      const near = nearestAddressed(buildings, lat, lng);
+    (lat: number | null, lng: number | null) => {
+      const near = lat !== null && lng !== null ? nearestAddressed(buildings, lat, lng, 60) : null;
+      const address = near ? addressLabel(near.building) : "";
       setSelectedId(null);
-      setEditScene(false);
-      setDraft((d) => ({
-        lat, lng,
-        radius: d?.radius ?? 250,
-        name: near ? `נפילה – ${addressLabel(near.building)}` : `נפילה – ${fmtTime(Date.now())}`,
-      }));
+      setOpenSceneId(null);
+      setDraft({ lat, lng, address, name: address ? `נפילה – ${address}` : "", radius: 200, streets: [] });
+      setPicking(lat === null);
+      setView("map");
     },
     [buildings]
   );
 
-  const onCreateScene = async (name: string, radius: number) => {
-    if (!user || !draft) return;
+  const submitDraft = async () => {
+    if (!profile || !draft || draft.lat === null || draft.lng === null) return;
+    const body = {
+      name: draft.name.trim() || undefined,
+      address: draft.address.trim() || null,
+      lat: draft.lat,
+      lng: draft.lng,
+      radius: draft.radius,
+      streets: draft.streets,
+    };
     try {
-      const s = await createScene({ name, lat: draft.lat, lng: draft.lng, radius, reporter: user.name, team: user.team });
+      const s = draft.sceneId ? await updateScene(profile, draft.sceneId, body) : await createScene(profile, body);
       upsertScene(s);
-      setActiveSceneId(s.id);
       setDraft(null);
-      setView("map");
+      setPicking(false);
+      setOpenSceneId(s.id);
       mapRef.current?.fitScene(s);
-      showToast(`💥 הזירה "${s.name}" נפתחה`, "ok");
+      showToast(draft.sceneId ? "הזירה עודכנה" : `💥 נפתחה זירה: ${s.address ?? s.name}`, "ok");
       void syncNow();
     } catch (e: any) {
-      showToast(e.message ?? "שגיאה בפתיחת זירה", "err");
+      showToast(e.message ?? "שגיאה בשמירת זירה", "err");
     }
   };
 
   const selectBuilding = (b: Building, fly = false) => {
-    setDraft(null);
+    if (draft) return;
+    setOpenSceneId(null);
     setSelectedId(b.id);
     if (fly) {
+      if (!isWide) setView("map");
       mapRef.current?.flyTo(b.lat, b.lng, 19);
       mapRef.current?.highlight(b);
     }
   };
 
-  const copyWhatsApp = async () => {
-    if (!activeScene) return;
-    const near = nearestAddressed(buildings, activeScene.centerLat, activeScene.centerLng);
-    const text = buildWhatsAppText({
-      scene: activeScene,
-      focusLabel: near ? `${addressLabel(near.building)}${near.distance > 25 ? ` (בקרבת)` : ""}` : null,
-      stats, inScene, statusOf,
+  const openFall = (id: string, fly = true) => {
+    setSelectedId(null);
+    setScenesSheet(false);
+    setOpenSceneId(id);
+    const s = sync.scenes.get(id);
+    if (s && fly) {
+      if (!isWide) setView("map");
+      mapRef.current?.fitScene(s);
+    }
+  };
+
+  const copySummary = async () => {
+    if (!profile) return;
+    const scenes = scopeScene ? [scopeScene] : ops.scenes;
+    if (!scenes.length) return showToast("אין מוקדי נפילה פעילים", "err");
+    const text = buildCommanderSummary({
+      scenes,
+      membersOf: (id) => ops.members.get(id) ?? [],
+      statusOf: (sid, bid) => sceneStatus(sync.statuses, sid, bid),
+      commander: profile.name,
     });
     const ok = await copyText(text);
-    if (ok) showToast("📋 תמונת המצב הועתקה – הדבק בוואטסאפ", "ok");
+    if (ok) showToast("📋 הסיכום הועתק – הדבק בקבוצת המפקדים", "ok");
     else window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
   };
 
-  const shareWhatsApp = () => {
-    if (!activeScene) return;
-    const near = nearestAddressed(buildings, activeScene.centerLat, activeScene.centerLng);
-    const text = buildWhatsAppText({
-      scene: activeScene, focusLabel: near ? addressLabel(near.building) : null, stats, inScene, statusOf,
-    });
-    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
-  };
-
-  const connClass = !sync.online ? "off" : sync.live ? "live" : "poll";
-  const connText = !sync.online ? "אין חיבור" : sync.live ? "מסונכרן" : "סנכרון 3ש'";
-  const showList = isWide || view === "list";
-  const showMap = isWide || view === "map";
-
-  if (!user || editUser)
+  /* ---------- מסך כניסה ---------- */
+  if (!profile || editProfile)
     return (
-      <LoginModal
-        initial={user}
-        onSave={(u) => {
-          localStorage.setItem(LS.user, JSON.stringify(u));
-          setUser(u);
-          setEditUser(false);
+      <LoginScreen
+        initial={profile}
+        onSave={(p) => {
+          localStorage.setItem(LS.profile, JSON.stringify(p));
+          setProfile(p);
+          setEditProfile(false);
         }}
-        onCancel={user ? () => setEditUser(false) : undefined}
+        onCancel={profile ? () => setEditProfile(false) : undefined}
       />
     );
 
+  const connClass = !sync.online ? "off" : sync.live ? "live" : "poll";
+  const connText = !sync.online ? "אין חיבור" : sync.live ? "מסונכרן בזמן אמת" : "סנכרון כל 3 שניות";
+  const showPanel = isWide || view === "panel";
+  const showMap = isWide || view === "map";
+  const hot = ops.hot.filter((s) => !s.clearedAt);
+  const sheetOpen = !!(selected || openScene || draft || scenesSheet);
+
   return (
-    <div className={`app ${isWide ? "wide" : ""}`}>
-      {/* ---------- בר עליון קבוע ---------- */}
+    <div className={`app ${isWide ? "wide" : ""} role-${profile.role}`}>
+      {/* ---------- בר עליון ---------- */}
       <header className="topbar">
         <div className="topbar-row">
-          <SearchBar buildings={buildings} onSelect={(b) => { setView("map"); selectBuilding(b, true); }} />
+          <SearchBar buildings={buildings} onSelect={(b) => selectBuilding(b, true)} />
           <button className="icon-btn menu-btn" onClick={() => setMenuOpen((v) => !v)} aria-label="תפריט">
             ☰
           </button>
         </div>
-        <div className="scene-bar">
-          <button className="scene-chip" onClick={() => setPickerOpen(true)}>
-            <span className={`conn ${connClass}`} title={connText} />
-            {activeScene ? (
-              <>
-                <b>💥 {activeScene.name}</b>
-                <small>{activeScene.radius} מ' {openScenes.length > 1 ? `· ${openScenes.length} זירות` : ""} ▾</small>
-              </>
-            ) : (
-              <b>{openScenes.length ? "בחר זירה ▾" : "אין זירה פעילה"}</b>
-            )}
-          </button>
-          {activeScene && (
-            <div className="stats">
-              <div className="stat"><b>{stats.total}</b><small>מבנים</small></div>
-              <div className="stat s-green"><b>{stats.clear}</b><small>נסרקו</small></div>
-              <div className="stat s-yellow"><b>{stats.scanning}</b><small>בבדיקה</small></div>
-              <div className="stat s-red"><b>{stats.damage}</b><small>חריגים</small></div>
-              <div className="stat s-pct"><b>{stats.pct}%</b><small>בוצע</small></div>
+
+        {hot.length > 0 && (
+          <div className="hot-strip">
+            <b>🚨 {hot.length === 1 ? "זירה חמה ללא כוח:" : `${hot.length} זירות חמות ללא כוח:`}</b>
+            <div className="hot-list">
+              {hot.map((s) => (
+                <button key={s.id} onClick={() => openFall(s.id)}>
+                  {s.address ?? s.name} · {fmtTime(s.createdAt)}
+                </button>
+              ))}
             </div>
-          )}
-        </div>
-        {activeScene && (
-          <div className="progress" title={`${stats.scanned} מתוך ${stats.total}`}>
-            <span className="p-green" style={{ width: `${(stats.clear / Math.max(1, stats.total)) * 100}%` }} />
-            <span className="p-red" style={{ width: `${(stats.damage / Math.max(1, stats.total)) * 100}%` }} />
-            <span className="p-yellow" style={{ width: `${(stats.scanning / Math.max(1, stats.total)) * 100}%` }} />
           </div>
         )}
+
+        <div className="scene-bar">
+          <button className="scene-chip" onClick={() => setEditProfile(true)} title="החלפת משתמש">
+            <span className={`conn ${connClass}`} title={connText} />
+            <b>{isCmd ? `🎖️ ${profile.name}` : `🚓 ${profile.unit}`}</b>
+            <small>
+              {isCmd ? "מפקד כוח" : `ציוות ${profile.team}`} · {scopeScene ? scopeScene.address ?? scopeScene.name : `${ops.scenes.length} מוקדים`}
+            </small>
+          </button>
+          <div className="stats">
+            <div className="stat"><b>{stats.total}</b><small>בגזרה</small></div>
+            <div className="stat s-yellow"><b>{stats.pending}</b><small>ממתינים</small></div>
+            <div className="stat s-blue"><b>{stats.scanning}</b><small>בסריקה</small></div>
+            <div className="stat s-green"><b>{stats.clear}</b><small>תקין</small></div>
+            <div className="stat s-red"><b>{stats.damage}</b><small>חריגים</small></div>
+            <div className="stat s-pct"><b>{stats.pct}%</b><small>נסרק</small></div>
+          </div>
+        </div>
+        <div className="progress" title={`${stats.scanned} מתוך ${stats.total}`}>
+          <span className="p-green" style={{ width: `${(stats.clear / Math.max(1, stats.total)) * 100}%` }} />
+          <span className="p-red" style={{ width: `${(stats.damage / Math.max(1, stats.total)) * 100}%` }} />
+          <span className="p-blue" style={{ width: `${(stats.scanning / Math.max(1, stats.total)) * 100}%` }} />
+        </div>
+
         {menuOpen && (
           <div className="menu" onClick={() => setMenuOpen(false)}>
-            <div className="menu-user">
-              👤 {user.name} · צוות {user.team}
-            </div>
-            <button onClick={() => setEditUser(true)}>✏️ החלפת משתמש / צוות</button>
-            {activeScene && <button onClick={() => setEditScene(true)}>⚙️ ניהול הזירה הפעילה</button>}
-            {activeScene && <button onClick={shareWhatsApp}>💬 שליחה ישירה לוואטסאפ</button>}
-            <button onClick={() => setImportOpen(true)}>📥 ייבוא / עדכון קובץ כתובות</button>
+            <div className="menu-user">{isCmd ? "🎖️" : "🚓"} {profileLabel(profile)}{!isCmd && <div className="small">{profile.name}, {profile.partner}</div>}</div>
+            <button onClick={() => setEditProfile(true)}>{isCmd ? "🔄 החלפת מפקד / משמרת" : "✏️ עדכון פרטי ציוות"}</button>
+            {isCmd && <button onClick={() => startDraft(null, null)}>➕ הוספת זירת נפילה חדשה</button>}
+            {isCmd && <button onClick={copySummary}>📋 העתק סיכום למפקדים (וואטסאפ)</button>}
+            <button onClick={() => setScenesSheet(true)}>💥 רשימת מוקדי נפילה</button>
+            {isCmd && <button onClick={() => setImportOpen(true)}>📥 ייבוא / עדכון קובץ כתובות</button>}
             <button onClick={() => setLabelsOverlay((v) => !v)}>
               {labelsOverlay ? "🏷️ הסתר שמות רחובות מעל התצ\"א" : "🏷️ הצג שמות רחובות מעל התצ\"א"}
+            </button>
+            <button
+              onClick={() => {
+                localStorage.removeItem(LS.profile);
+                setProfile(null);
+              }}
+            >
+              🚪 יציאה
             </button>
             <div className="menu-foot muted small">
               {buildings.length.toLocaleString("he-IL")} מבנים במערכת · {connText}
@@ -328,23 +380,37 @@ export function App() {
           <MapView
             ref={mapRef}
             buildings={buildings}
-            scenes={openScenes}
-            activeSceneId={activeScene?.id ?? null}
-            inSceneIds={inSceneIds}
-            statusById={statusById}
+            scenes={ops.scenes}
+            focusSceneId={openSceneId ?? scopeScene?.id ?? null}
+            inSceneIds={ops.sectorIds}
+            statusById={ops.statusById}
             baseLayer={baseLayer}
             showLabelsOverlay={labelsOverlay}
-            draftCenter={draft}
-            onBuildingClick={(b) => selectBuilding(b)}
+            draft={draftSector}
+            pickMode={picking}
+            onBuildingClick={(b) => {
+              if (picking) return;
+              selectBuilding(b);
+            }}
+            onMapClick={(lat, lng) => {
+              if (!picking || !draft) return;
+              const near = nearestAddressed(buildings, lat, lng, 60);
+              const address = near ? addressLabel(near.building) : draft.address;
+              setDraft({
+                ...draft, lat, lng, address,
+                name: draft.sceneId ? draft.name : address ? `נפילה – ${address}` : draft.name,
+              });
+              setPicking(false);
+            }}
             onLongPress={(lat, lng) => {
+              if (!isCmd) return;
               navigator.vibrate?.(30);
-              startDraft(lat, lng);
+              if (draft) {
+                const near = nearestAddressed(buildings, lat, lng, 60);
+                setDraft({ ...draft, lat, lng, address: near ? addressLabel(near.building) : draft.address });
+              } else startDraft(lat, lng);
             }}
-            onSceneClick={(id) => {
-              setActiveSceneId(id);
-              const s = sync.scenes.get(id);
-              if (s) mapRef.current?.fitScene(s);
-            }}
+            onSceneClick={(id) => openFall(id, false)}
             onGpsError={(m) => showToast(m, "err")}
           />
           <div className="map-fabs">
@@ -355,184 +421,202 @@ export function App() {
             <button className="fab" onClick={() => mapRef.current?.locate()} title="המיקום שלי">
               📍<small>מיקומי</small>
             </button>
-            {activeScene && (
-              <button className="fab" onClick={() => mapRef.current?.fitScene(activeScene)} title="מרכז זירה">
-                🎯<small>זירה</small>
+            {ops.scenes.length > 0 && (
+              <button
+                className="fab"
+                onClick={() =>
+                  scopeScene
+                    ? mapRef.current?.fitScene(scopeScene)
+                    : mapRef.current?.fitPoints(ops.scenes.map((x) => ({ lat: x.centerLat, lng: x.centerLng })))
+                }
+                title="כל המוקדים"
+              >
+                🎯<small>מוקדים</small>
               </button>
             )}
           </div>
-          {!activeScene && !draft && !selected && (
-            <div className="hint">לחיצה ארוכה על המפה או על "פתיחת זירה" לסימון מוקד נפילה</div>
+          {picking && <div className="hint pick">👆 לחץ על המפה במקום הנפילה</div>}
+          {!picking && !ops.scenes.length && !sheetOpen && (
+            <div className="hint">{isCmd ? "אין מוקדי נפילה. ➕ הוספת זירה או לחיצה ארוכה על המפה" : "אין מוקדי נפילה פעילים כרגע"}</div>
           )}
         </div>
 
-        {showList && (
+        {showPanel && (
           <div className="list-wrap">
-            {activeScene ? (
-              <ListView
-                inScene={inScene}
-                statusOf={statusOf}
-                onOpen={(b) => selectBuilding(b)}
-                onQuick={(b, s) => {
-                  if (statusOf(b.id)?.status === s) return;
-                  void doSetStatus(b, s);
+            {isCmd ? (
+              <CommandPanel
+                ops={ops}
+                scope={scopeScene ? scopeScene.id : "all"}
+                setScope={(s) => {
+                  setScope(s);
+                  const sc = sync.scenes.get(s);
+                  if (sc && isWide) mapRef.current?.fitScene(sc);
                 }}
-                onShowOnMap={(b) => {
-                  setView("map");
-                  setTimeout(() => selectBuilding(b, true), 50);
+                statusOf={statusOfScope}
+                sceneStats={sceneStats}
+                onOpenScene={(id) => openFall(id)}
+                onFocusBuilding={(b) => selectBuilding(b, true)}
+                onFocusPoints={(pts) => {
+                  if (!isWide) setView("map");
+                  setTimeout(() => mapRef.current?.fitPoints(pts), 50);
                 }}
+                onAddScene={() => startDraft(null, null)}
+                onCopySummary={copySummary}
               />
             ) : (
-              <div className="empty-state">
-                <p>אין זירה פעילה.</p>
-                <p className="muted">פתח זירה כדי לראות את רשימת המבנים ברדיוס הסריקה.</p>
+              <div className="field-panel">
+                <div className="c2-scope chips scroll pad">
+                  <button className={`chip ${!scopeScene ? "on" : ""}`} onClick={() => setScope("all")}>
+                    כל הגזרות
+                  </button>
+                  {ops.scenes.map((s) => (
+                    <button key={s.id} className={`chip ${scopeScene?.id === s.id ? "on" : ""} ${s.forceStatus === "NONE" && !s.clearedAt ? "chip-hot" : ""}`} onClick={() => setScope(s.id)}>
+                      {s.clearedAt ? "✅" : s.forceStatus === "NONE" ? "🚨" : "💥"} {s.address ?? s.name}
+                    </button>
+                  ))}
+                </div>
+                {scopeScene && (
+                  <button className="fall-mini" onClick={() => openFall(scopeScene.id)}>
+                    💥 {scopeScene.address ?? scopeScene.name} · {scopeScene.clearedAt ? "✅ זוכה ע\"י חבלן" : forceLabel(scopeScene)} ◀
+                  </button>
+                )}
+                {ops.scenes.length ? (
+                  <ListView
+                    inScene={scopeMembers}
+                    statusOf={statusOfScope}
+                    onOpen={(b) => selectBuilding(b)}
+                    onQuick={(b, s) => {
+                      if (statusOfScope(b.id)?.status === s) return;
+                      void doSetStatus(b, s);
+                    }}
+                    onShowOnMap={(b) => {
+                      setView("map");
+                      setTimeout(() => selectBuilding(b, true), 50);
+                    }}
+                  />
+                ) : (
+                  <div className="empty-state">אין גזרות סריקה פעילות כרגע.</div>
+                )}
               </div>
             )}
           </div>
         )}
       </main>
 
-      {/* ---------- סרגל פעולות תחתון (אזור האגודל) ---------- */}
+      {/* ---------- סרגל פעולות תחתון ---------- */}
       <nav className="bottombar">
         {!isWide && (
-          <button className="bb" onClick={() => setView((v) => (v === "map" ? "list" : "map"))}>
-            <span>{view === "map" ? "📋" : "🛰️"}</span>
-            {view === "map" ? "רשימה" : "מפה"}
+          <button className="bb" onClick={() => setView((v) => (v === "map" ? "panel" : "map"))}>
+            <span>{view === "map" ? (isCmd ? "🎛️" : "📋") : "🛰️"}</span>
+            {view === "map" ? (isCmd ? "פו\"ש" : "משימות") : "מפה"}
           </button>
         )}
-        <button
-          className="bb bb-main"
-          onClick={() => {
-            setView("map");
-            const c = mapRef.current?.getCenter();
-            if (c) startDraft(c.lat, c.lng);
-          }}
-        >
-          <span>💥</span>פתיחת זירה בנקודה
-        </button>
-        <button className="bb bb-wa" disabled={!activeScene} onClick={copyWhatsApp}>
-          <span>📋</span>העתק לוואטסאפ
-        </button>
+        {isCmd ? (
+          <>
+            <button className="bb bb-main" onClick={() => startDraft(null, null)}>
+              <span>➕</span>הוספת זירת נפילה
+            </button>
+            <button className="bb bb-wa" disabled={!ops.scenes.length} onClick={copySummary}>
+              <span>📋</span>סיכום למפקדים
+            </button>
+          </>
+        ) : (
+          <button className={`bb bb-main ${hot.length ? "" : "bb-calm"}`} onClick={() => setScenesSheet(true)}>
+            <span>💥</span>מוקדי נפילה ({ops.scenes.length})
+          </button>
+        )}
       </nav>
 
       {/* ---------- גיליונות ---------- */}
-      {selected && !draft && (
+      {selected && !draft && !openScene && (
         <BuildingSheet
           building={selected}
-          scene={activeScene}
-          status={statusOf(selected.id)}
+          profile={profile}
+          scenes={selectedScenes}
+          status={ops.statusById.get(selected.id)}
           onClose={() => setSelectedId(null)}
           onSetStatus={(s, extra) => doSetStatus(selected, s, extra)}
-          onOpenSceneHere={(b) => startDraft(b.lat, b.lng)}
+          onOpenSceneHere={isCmd ? (b) => startDraft(b.lat, b.lng) : undefined}
+        />
+      )}
+      {openScene && !draft && (
+        <FallCard
+          scene={openScene}
+          profile={profile}
+          stats={sceneStats(openScene.id)}
+          teams={teams}
+          onClose={() => setOpenSceneId(null)}
+          onArrive={() => sceneAction(() => setForce(profile, openScene.id, { action: "arrive" }), "📍 ההגעה למוקד דווחה")}
+          onCommanderArrived={() => sceneAction(() => setForce(profile, openScene.id, { action: "arrive" }), "הכוח סומן במקום")}
+          onAssign={(f) => sceneAction(() => setForce(profile, openScene.id, { action: "assign", ...f }), f.arrived ? "הכוח שויך למוקד" : "🚨 כוח שוגר למוקד")}
+          onClearForce={() => sceneAction(() => setForce(profile, openScene.id, { action: "clear" }), "שיוך הכוח בוטל")}
+          onAgency={(k: AgencyKey, st: AgencyStatus) => sceneAction(() => setAgency(profile, openScene.id, k, st))}
+          onClearance={(c) => sceneAction(() => setClearance(profile, openScene.id, c), c ? "✅ אישור חבלן הופץ לכל הכוחות" : "אישור החבלן בוטל")}
+          onEdit={() => {
+            const s = openScene;
+            setOpenSceneId(null);
+            setDraft({ sceneId: s.id, lat: s.centerLat, lng: s.centerLng, address: s.address ?? "", name: s.name, radius: s.radius, streets: s.streets });
+          }}
+          onCloseScene={async () => {
+            await sceneAction(() => updateScene(profile, openScene.id, { closed: true }), "🏁 הזירה נסגרה");
+            setOpenSceneId(null);
+          }}
+          onShowTasks={() => {
+            setScope(openScene.id);
+            setOpenSceneId(null);
+            setView("panel");
+          }}
         />
       )}
       {draft && (
-        <SceneSheet
-          mode="create"
-          lat={draft.lat}
-          lng={draft.lng}
-          suggestedName={draft.name}
-          radius={draft.radius}
-          inRadiusCount={draftCount}
-          onRadius={(r) => setDraft((d) => (d ? { ...d, radius: r } : d))}
-          onCreate={onCreateScene}
-          onCancel={() => setDraft(null)}
-        />
-      )}
-      {editScene && activeScene && (
-        <SceneSheet
-          mode="edit"
-          scene={activeScene}
-          inRadiusCount={inScene.length}
-          onCancel={() => setEditScene(false)}
-          onSave={async (patch) => {
-            try {
-              const s = await updateScene(activeScene.id, { ...patch, reporter: user.name, team: user.team });
-              upsertScene(s);
-              setEditScene(false);
-              mapRef.current?.fitScene(s);
-              showToast("הזירה עודכנה", "ok");
-            } catch (e: any) {
-              showToast(e.message, "err");
-            }
-          }}
-          onCloseScene={async () => {
-            try {
-              const s = await updateScene(activeScene.id, { closed: true, reporter: user.name, team: user.team });
-              upsertScene(s);
-              setEditScene(false);
-              setActiveSceneId(null);
-              showToast("🏁 הזירה נסגרה", "ok");
-            } catch (e: any) {
-              showToast(e.message, "err");
-            }
+        <SceneEditor
+          draft={draft}
+          buildings={buildings}
+          inSectorCount={draftCount}
+          picking={picking}
+          onChange={setDraft}
+          onTogglePick={() => setPicking((v) => !v)}
+          onSubmit={submitDraft}
+          onCancel={() => {
+            setDraft(null);
+            setPicking(false);
           }}
         />
       )}
-      {pickerOpen && (
+      {scenesSheet && (
         <div className="sheet" role="dialog">
-          <div className="sheet-handle" onClick={() => setPickerOpen(false)} />
+          <div className="sheet-handle" onClick={() => setScenesSheet(false)} />
           <div className="sheet-head">
-            <h3>זירות פעילות ({openScenes.length})</h3>
-            <button className="icon-btn" onClick={() => setPickerOpen(false)}>✕</button>
+            <h3>💥 מוקדי נפילה פעילים ({ops.scenes.length})</h3>
+            <button className="icon-btn" onClick={() => setScenesSheet(false)}>✕</button>
           </div>
           <div className="sheet-body">
-            {openScenes.length === 0 && <p className="muted">אין זירות פתוחות כרגע.</p>}
-            <ul className="scene-list">
-              {openScenes.map((s) => {
-                const list = buildingsInRadius(buildings, s.centerLat, s.centerLng, s.radius);
-                const st = computeStats(list, (id) => sync.statuses.get(statusKey(s.id, id)));
-                return (
-                  <li key={s.id} className={s.id === activeScene?.id ? "on" : ""}>
-                    <button
-                      className="scene-item"
-                      onClick={() => {
-                        setActiveSceneId(s.id);
-                        setPickerOpen(false);
-                        mapRef.current?.fitScene(s);
-                      }}
-                    >
-                      <b>💥 {s.name}</b>
-                      <small>
-                        {s.radius} מ' · נפתחה {fmtTime(s.createdAt)} ע"י צוות {s.team}
-                      </small>
-                      <small>
-                        {st.scanned}/{st.total} נסרקו ({st.pct}%) · 🟡 {st.scanning} · 🔴 {st.damage}
-                      </small>
-                    </button>
-                    <button
-                      className="icon-btn"
-                      onClick={() => {
-                        setActiveSceneId(s.id);
-                        setPickerOpen(false);
-                        setEditScene(true);
-                      }}
-                      aria-label="ניהול"
-                    >
-                      ⚙️
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            <button
-              className="btn btn-danger btn-lg"
-              onClick={() => {
-                setPickerOpen(false);
-                setView("map");
-                const c = mapRef.current?.getCenter();
-                if (c) startDraft(c.lat, c.lng);
-              }}
-            >
-              💥 זירה חדשה (במרכז המפה)
-            </button>
+            {ops.scenes.length === 0 && <p className="muted">אין מוקדי נפילה פעילים.</p>}
+            {ops.scenes.map((s) => {
+              const st = sceneStats(s.id);
+              const isHot = s.forceStatus === "NONE" && !s.clearedAt;
+              return (
+                <button key={s.id} className={`fall-row ${isHot ? "hot" : ""} ${s.clearedAt ? "cleared" : ""}`} onClick={() => openFall(s.id)}>
+                  <div className="fall-row-top">
+                    <b>{s.clearedAt ? "✅" : isHot ? "🚨" : "💥"} {s.address ?? s.name}</b>
+                    <small>{fmtTime(s.createdAt)}</small>
+                  </div>
+                  <div className={`fall-force ${isHot ? "hot" : ""}`}>{isHot ? "⚠️ זירה חמה – טרם הגיע כוח!" : s.clearedAt ? "✅ זוכה ע\"י חבלן" : `🚓 ${forceLabel(s)}`}</div>
+                  <small>נסרקו {st.scanned}/{st.total} ({st.pct}%) · 🔴 {st.damage}</small>
+                </button>
+              );
+            })}
+            {isCmd && (
+              <button className="btn btn-danger btn-lg" onClick={() => { setScenesSheet(false); startDraft(null, null); }}>
+                ➕ הוספת זירת נפילה חדשה
+              </button>
+            )}
           </div>
         </div>
       )}
-      {importOpen && (
-        <ImportModal protectedImport={importProtected} onDone={loadBuildings} onClose={() => setImportOpen(false)} />
-      )}
+      {importOpen && <ImportModal protectedImport={importProtected} onDone={loadBuildings} onClose={() => setImportOpen(false)} />}
       {toast && <div className={`toast ${toast.kind ?? ""}`}>{toast.text}</div>}
     </div>
   );
 }
+

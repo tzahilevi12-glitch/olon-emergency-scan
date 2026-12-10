@@ -2,29 +2,40 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { Building, Scene, StatusRow } from "./types";
-import { HOLON_CENTER, addressLabel } from "./geo";
+import { CLEARANCE_TEXT } from "./types";
+import { HOLON_CENTER, addressLabel, convexHull, fmtTime } from "./geo";
 
 export type BaseLayer = "sat" | "street";
 
 export interface MapHandle {
   flyTo(lat: number, lng: number, zoom?: number): void;
   fitScene(scene: Scene): void;
+  fitPoints(points: { lat: number; lng: number }[]): void;
   getCenter(): { lat: number; lng: number };
   locate(): void;
   highlight(b: Building): void;
 }
 
+export interface DraftSector {
+  lat: number;
+  lng: number;
+  radius: number | null;
+  streets: string[];
+}
+
 interface Props {
   buildings: Building[];
   scenes: Scene[];
-  activeSceneId: string | null;
-  inSceneIds: Set<string>;
+  focusSceneId: string | null;
+  inSceneIds: Set<string>; // כל המבנים שבגזרות הסריקה
   statusById: Map<string, StatusRow>;
   baseLayer: BaseLayer;
   showLabelsOverlay: boolean;
-  draftCenter: { lat: number; lng: number; radius: number } | null;
+  draft: DraftSector | null;
+  pickMode: boolean;
   onBuildingClick(b: Building): void;
   onLongPress(lat: number, lng: number): void;
+  onMapClick(lat: number, lng: number): void;
   onSceneClick(id: string): void;
   onGpsError(msg: string): void;
 }
@@ -109,6 +120,9 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     const zoomClass = () => divRef.current?.classList.toggle("z-hi", map.getZoom() >= 17);
     map.on("zoomend", zoomClass);
     zoomClass();
+    map.on("click", (e: L.LeafletMouseEvent) => {
+      propsRef.current.onMapClick(e.latlng.lat, e.latlng.lng);
+    });
     map.on("contextmenu", (e: L.LeafletMouseEvent) => {
       propsRef.current.onLongPress(e.latlng.lat, e.latlng.lng);
     });
@@ -158,7 +172,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
 
     const useLabels = zoom >= LABEL_ZOOM && visible.length <= MAX_LABELS;
     const dotStyle = (st: StatusRow | undefined, inScene: boolean): L.CircleMarkerOptions => {
-      const color = st?.status === "DAMAGE" ? "#ef4444" : st?.status === "CLEAR" ? "#22c55e" : st?.status === "SCANNING" ? "#facc15" : inScene ? "#ffffff" : "#9ca3af";
+      const color = st?.status === "DAMAGE" ? "#ef4444" : st?.status === "CLEAR" ? "#22c55e" : st?.status === "SCANNING" ? "#3b82f6" : inScene ? "#facc15" : "#9ca3af";
       const strong = !!st?.status || inScene;
       return {
         renderer: l.canvas,
@@ -166,15 +180,16 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
         color: strong ? "#111827" : "#374151",
         weight: strong ? 1.5 : 0.5,
         fillColor: color,
-        fillOpacity: strong ? 0.95 : 0.65,
+        fillOpacity: strong ? 0.95 : 0.4,
       };
     };
 
     if (useLabels) {
       // סדר עדיפויות: חריגים, סטטוסים, בתוך הזירה, השאר. מניעת התנגשויות בתוויות שמחוץ לזירה.
       const rank = (b: Building) => {
+        if (!p.inSceneIds.has(b.id)) return 3;
         const st = p.statusById.get(b.id)?.status;
-        return st === "DAMAGE" ? 0 : st ? 1 : p.inSceneIds.has(b.id) ? 2 : 3;
+        return st === "DAMAGE" ? 0 : st ? 1 : 2;
       };
       visible.sort((a, b) => rank(a) - rank(b));
       const placedPills: L.Point[] = [];
@@ -182,9 +197,9 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
       const take = (pt: L.Point) => placedPills.push(pt);
 
       for (const b of visible) {
-        const st = p.statusById.get(b.id);
         const inScene = p.inSceneIds.has(b.id);
-        const important = inScene || !!st?.status;
+        const st = inScene ? p.statusById.get(b.id) : undefined;
+        const important = inScene;
         const pt = map.latLngToContainerPoint([b.lat, b.lng]);
         const pill = important || (zoom >= 18 && !!b.houseNumber && !occupied(pt));
         if (!pill) {
@@ -214,9 +229,9 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     } else {
       const showAll = zoom >= 16;
       for (const b of visible) {
-        const st = p.statusById.get(b.id);
         const inScene = p.inSceneIds.has(b.id);
-        if (!showAll && !st?.status && !inScene) continue;
+        const st = inScene ? p.statusById.get(b.id) : undefined;
+        if (!showAll && !inScene) continue;
         const m = L.circleMarker([b.lat, b.lng], dotStyle(st, inScene));
         m.on("click", () => propsRef.current.onBuildingClick(b));
         l.buildings.addLayer(m);
@@ -269,55 +284,98 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.buildings, props.statusById, props.inSceneIds]);
 
-  /* ---------- זירות ---------- */
+  /* ---------- זירות / מוקדי נפילה ---------- */
+  const drawSector = (group: L.LayerGroup, sec: DraftSector, style: { color: string; active: boolean }) => {
+    if (sec.radius) {
+      group.addLayer(
+        L.circle([sec.lat, sec.lng], {
+          radius: sec.radius,
+          color: style.color,
+          weight: style.active ? 3 : 2,
+          dashArray: style.active ? "10 6" : "4 6",
+          fillColor: style.color,
+          fillOpacity: style.active ? 0.07 : 0.03,
+          interactive: false,
+        })
+      );
+    }
+    // גזרת רחובות – מעטפת לכל רחוב שנבחר
+    if (sec.streets.length) {
+      const set = new Set(sec.streets);
+      const byStreet = new Map<string, [number, number][]>();
+      for (const b of propsRef.current.buildings)
+        if (b.street && set.has(b.street)) (byStreet.get(b.street) ?? byStreet.set(b.street, []).get(b.street)!).push([b.lat, b.lng]);
+      for (const pts of byStreet.values()) {
+        const hull = convexHull(pts);
+        const shape =
+          hull.length >= 3
+            ? L.polygon(hull, { color: style.color, weight: 12, opacity: 0.25, fillOpacity: 0.12, lineJoin: "round", interactive: false })
+            : L.polyline(hull, { color: style.color, weight: 12, opacity: 0.3, interactive: false });
+        group.addLayer(shape);
+        group.addLayer(
+          hull.length >= 3
+            ? L.polygon(hull, { color: style.color, weight: 2, dashArray: "6 6", fill: false, interactive: false })
+            : L.polyline(hull, { color: style.color, weight: 2, dashArray: "6 6", interactive: false })
+        );
+      }
+    }
+  };
+
   useEffect(() => {
     const l = layers.current;
     if (!l.scenes) return;
     l.scenes.clearLayers();
     for (const s of props.scenes) {
-      const active = s.id === props.activeSceneId;
-      const circle = L.circle([s.centerLat, s.centerLng], {
-        radius: s.radius,
-        color: active ? "#ef4444" : "#f97316",
-        weight: active ? 3 : 2,
-        dashArray: active ? "10 6" : "4 6",
-        fillColor: "#ef4444",
-        fillOpacity: active ? 0.07 : 0.03,
-        interactive: false,
-      });
-      l.scenes.addLayer(circle);
+      const focused = s.id === props.focusSceneId;
+      const cleared = !!s.clearedAt;
+      const hot = !cleared && s.forceStatus === "NONE";
+      const color = cleared ? "#22c55e" : hot ? "#ef4444" : "#f97316";
+      drawSector(l.scenes, { lat: s.centerLat, lng: s.centerLng, radius: s.radius, streets: s.streets }, { color, active: focused || hot });
+      const title = esc(s.address ?? s.name);
+      let html: string;
+      if (cleared) {
+        html = `<div class="fall-pin cleared ${focused ? "focused" : ""}"><span>✅</span><div><b>${title}</b><em>${CLEARANCE_TEXT}</em><i>${fmtTime(s.clearedAt!)} · ${esc(s.clearedBy ?? "")}</i></div></div>`;
+      } else if (hot) {
+        html = `<div class="fall-ring"></div><div class="fall-pin hot ${focused ? "focused" : ""}"><span>🚨</span><div><b>${title}</b><em>זירה חמה – ללא כוח!</em></div></div>`;
+      } else if (s.forceStatus === "ASSIGNED") {
+        html = `<div class="fall-pin enroute ${focused ? "focused" : ""}"><span>🚓</span><div><b>${title}</b><em>כוח בדרך: ${esc(s.forceUnit ?? s.forceTeam ?? "")}</em></div></div>`;
+      } else {
+        html = `<div class="fall-pin active ${focused ? "focused" : ""}"><span>💥</span><div><b>${title}</b><em>בטיפול: ${esc(s.forceUnit ?? "")}${s.forceTeam ? " · ציוות " + esc(s.forceTeam) : ""}</em></div></div>`;
+      }
       const center = L.marker([s.centerLat, s.centerLng], {
-        icon: L.divIcon({
-          className: "scene-wrap",
-          html: `<div class="scene-center ${active ? "active" : ""}"></div><div class="scene-pin ${active ? "active" : ""}"><span>💥</span><b>${esc(s.name)}</b><i>${s.radius} מ'</i></div>`,
-          iconSize: [0, 0],
-        }),
-        zIndexOffset: 2000,
+        icon: L.divIcon({ className: "scene-wrap", html: `<div class="fall-dot ${cleared ? "cleared" : hot ? "hot" : ""}"></div>${html}`, iconSize: [0, 0] }),
+        zIndexOffset: hot ? 4000 : 2000,
       });
-      center.on("click", () => propsRef.current.onSceneClick(s.id));
+      center.on("click", (e) => {
+        L.DomEvent.stopPropagation(e);
+        propsRef.current.onSceneClick(s.id);
+      });
       l.scenes.addLayer(center);
     }
-  }, [props.scenes, props.activeSceneId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.scenes, props.focusSceneId, props.buildings]);
 
   /* ---------- טיוטת זירה חדשה ---------- */
   useEffect(() => {
     const l = layers.current;
     if (!l.draft) return;
     l.draft.clearLayers();
-    const d = props.draftCenter;
+    const d = props.draft;
     if (!d) return;
-    l.draft.addLayer(
-      L.circle([d.lat, d.lng], {
-        radius: d.radius, color: "#38bdf8", weight: 3, dashArray: "6 6", fillOpacity: 0.08, interactive: false,
-      })
-    );
+    drawSector(l.draft, d, { color: "#38bdf8", active: true });
     l.draft.addLayer(
       L.marker([d.lat, d.lng], {
-        icon: L.divIcon({ className: "scene-wrap", html: `<div class="draft-pin">✚</div>`, iconSize: [0, 0] }),
+        icon: L.divIcon({ className: "scene-wrap", html: `<div class="draft-pin">💥</div>`, iconSize: [0, 0] }),
         interactive: false,
+        zIndexOffset: 5000,
       })
     );
-  }, [props.draftCenter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.draft]);
+
+  useEffect(() => {
+    divRef.current?.classList.toggle("pick-mode", props.pickMode);
+  }, [props.pickMode]);
 
   /* ---------- API חיצוני ---------- */
   useImperativeHandle(ref, () => ({
@@ -327,8 +385,18 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     fitScene(s) {
       const map = mapRef.current;
       if (!map) return;
-      const b = L.latLng(s.centerLat, s.centerLng).toBounds(s.radius * 2.2);
-      map.flyToBounds(b, { duration: 0.8, padding: [10, 10] });
+      let b = L.latLng(s.centerLat, s.centerLng).toBounds((s.radius ?? 100) * 2.2);
+      if (s.streets.length) {
+        const set = new Set(s.streets);
+        for (const x of propsRef.current.buildings) if (x.street && set.has(x.street)) b = b.extend([x.lat, x.lng]);
+      }
+      map.flyToBounds(b, { duration: 0.8, padding: [20, 20], maxZoom: 18 });
+    },
+    fitPoints(points) {
+      const map = mapRef.current;
+      if (!map || !points.length) return;
+      const b = L.latLngBounds(points.map((p) => [p.lat, p.lng] as [number, number]));
+      map.flyToBounds(b.pad(0.15), { duration: 0.8, maxZoom: 19 });
     },
     getCenter() {
       const c = mapRef.current!.getCenter();

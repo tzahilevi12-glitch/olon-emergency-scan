@@ -1,4 +1,6 @@
-import type { Building, HistoryEvent, Scene, Status, StatusRow } from "./types";
+import type {
+  AgencyKey, AgencyStatus, Building, HistoryEvent, Profile, Scene, SceneLogEvent, Status, StatusRow, Team,
+} from "./types";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public data: any) {
@@ -21,6 +23,7 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   if (!res.ok) throw new ApiError(res.status, data?.error ?? `שגיאה ${res.status}`, data);
   return data as T;
 }
+const post = <T>(url: string, body: unknown) => req<T>(url, { method: "POST", body: JSON.stringify(body) });
 
 export async function fetchBuildings(): Promise<Building[]> {
   const data = await req<{ items: any[][] }>("/api/buildings");
@@ -34,36 +37,42 @@ export interface SyncResponse {
   full: boolean;
   scenes: Scene[];
   statuses: StatusRow[];
+  teams: Team[];
 }
 
 export const fetchSync = (since: number) => req<SyncResponse>(`/api/sync?since=${since}`);
 
-export const createScene = (body: {
-  name?: string; lat: number; lng: number; radius: number; reporter: string; team: string;
-}) => req<Scene>("/api/scenes", { method: "POST", body: JSON.stringify(body) });
+const e = encodeURIComponent;
 
-export const updateScene = (id: string, body: Record<string, unknown>) =>
-  req<Scene>(`/api/scenes/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(body) });
+export const createScene = (actor: Profile, body: {
+  name?: string; address?: string | null; lat: number; lng: number; radius: number | null; streets: string[];
+}) => post<Scene>("/api/scenes", { ...body, actor });
 
-export const fetchAllScenes = () => req<Scene[]>("/api/scenes?all=1");
+export const updateScene = (actor: Profile, id: string, body: Record<string, unknown>) =>
+  req<Scene>(`/api/scenes/${e(id)}`, { method: "PATCH", body: JSON.stringify({ ...body, actor }) });
 
-export const setStatus = (
-  sceneId: string,
-  buildingId: string,
-  body: { status: Status | null; tags?: string[]; note?: string; reporter: string; team: string; force?: boolean }
-) =>
-  req<StatusRow>(
-    `/api/scenes/${encodeURIComponent(sceneId)}/buildings/${encodeURIComponent(buildingId)}/status`,
-    { method: "POST", body: JSON.stringify(body) }
-  );
+export const setForce = (
+  actor: Profile, id: string,
+  body: { action: "assign" | "arrive" | "clear"; unit?: string; team?: string; members?: string; arrived?: boolean }
+) => post<Scene>(`/api/scenes/${e(id)}/force`, { ...body, actor });
 
-export const fetchHistory = (sceneId: string, buildingId: string) =>
-  req<HistoryEvent[]>(
-    `/api/scenes/${encodeURIComponent(sceneId)}/buildings/${encodeURIComponent(buildingId)}/history`
-  );
+export const setAgency = (actor: Profile, id: string, agency: AgencyKey, status: AgencyStatus) =>
+  post<Scene>(`/api/scenes/${e(id)}/agency`, { agency, status, actor });
 
-export const fetchSceneLog = (sceneId: string) =>
-  req<HistoryEvent[]>(`/api/scenes/${encodeURIComponent(sceneId)}/log`);
+export const setClearance = (actor: Profile, id: string, cleared: boolean) =>
+  post<Scene>(`/api/scenes/${e(id)}/clearance`, { cleared, actor });
+
+export const fetchSceneLog = (id: string) => req<SceneLogEvent[]>(`/api/scenes/${e(id)}/log`);
+
+export const setBuildingStatus = (
+  actor: Profile, buildingId: string,
+  body: { sceneIds: string[]; status: Status | null; tags?: string[]; note?: string; force?: boolean }
+) => post<StatusRow[]>(`/api/buildings/${e(buildingId)}/status`, { ...body, actor });
+
+export const fetchHistory = (buildingId: string, sceneIds: string[]) =>
+  req<HistoryEvent[]>(`/api/buildings/${e(buildingId)}/history?scenes=${e(sceneIds.join(","))}`);
+
+export const heartbeat = (actor: Profile) => post<{ ok: boolean }>("/api/teams/heartbeat", { actor });
 
 export async function importFile(text: string, opts: { format: string; mode: string; token?: string }) {
   const res = await fetch(`/api/import?format=${opts.format}&mode=${opts.mode}`, {

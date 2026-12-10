@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { fetchSync } from "./api";
-import type { Scene, StatusRow } from "./types";
+import type { Scene, StatusRow, Team } from "./types";
 
 /**
  * מאגר סנכרון צוותי:
@@ -10,6 +10,7 @@ import type { Scene, StatusRow } from "./types";
 export interface SyncState {
   scenes: Map<string, Scene>; // זירות פתוחות
   statuses: Map<string, StatusRow>; // key = sceneId|buildingId
+  teams: Map<string, Team>; // צוותי שטח פעילים
   online: boolean;
   live: boolean; // SSE מחובר
   lastSync: number;
@@ -18,7 +19,7 @@ export interface SyncState {
 const POLL_MS = 3000;
 export const statusKey = (sceneId: string, buildingId: string) => `${sceneId}|${buildingId}`;
 
-let state: SyncState = { scenes: new Map(), statuses: new Map(), online: true, live: false, lastSync: 0 };
+let state: SyncState = { scenes: new Map(), statuses: new Map(), teams: new Map(), online: true, live: false, lastSync: 0 };
 const listeners = new Set<() => void>();
 let since = 0;
 let inflight: Promise<void> | null = null;
@@ -58,8 +59,10 @@ export function syncNow(): Promise<void> {
       }
       // ניקוי סטטוסים של זירות שנסגרו
       for (const [k, r] of statuses) if (!scenes.has(r.sceneId)) statuses.delete(k);
+      const teams = res.full ? new Map<string, Team>() : new Map(state.teams);
+      for (const t of res.teams ?? []) teams.set(t.id, t);
       since = res.serverTime;
-      emit({ scenes, statuses, online: true, lastSync: Date.now() });
+      emit({ scenes, statuses, teams, online: true, lastSync: Date.now() });
     } catch {
       emit({ online: false });
     } finally {
@@ -82,24 +85,30 @@ export function applyOptimistic(row: StatusRow) {
   emit({ statuses });
 }
 
-export function confirmStatus(row: StatusRow) {
-  const k = statusKey(row.sceneId, row.buildingId);
-  pending.delete(k);
+export function confirmStatus(rows: StatusRow[]) {
   const statuses = new Map(state.statuses);
-  if (row.status === null) statuses.delete(k);
-  else statuses.set(k, row);
+  for (const row of rows) {
+    const k = statusKey(row.sceneId, row.buildingId);
+    pending.delete(k);
+    if (row.status === null) statuses.delete(k);
+    else statuses.set(k, row);
+  }
   emit({ statuses });
 }
 
-export function revertOptimistic(sceneId: string, buildingId: string, previous: StatusRow | undefined) {
-  const k = statusKey(sceneId, buildingId);
-  pending.delete(k);
+export function revertOptimistic(previous: { sceneId: string; buildingId: string; row: StatusRow | undefined }[]) {
   const statuses = new Map(state.statuses);
-  if (previous) statuses.set(k, previous);
-  else statuses.delete(k);
+  for (const p of previous) {
+    const k = statusKey(p.sceneId, p.buildingId);
+    pending.delete(k);
+    if (p.row) statuses.set(k, p.row);
+    else statuses.delete(k);
+  }
   emit({ statuses });
   void syncNow();
 }
+
+export const getState = () => state;
 
 export function upsertScene(scene: Scene) {
   const scenes = new Map(state.scenes);

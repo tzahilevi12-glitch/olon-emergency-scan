@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { Building, Status, StatusRow } from "./types";
 import { STATUS_META } from "./types";
 import { addressLabel, fmtTime } from "./geo";
+import { reporterLine } from "./BuildingSheet";
 
 type Filter = "ALL" | "NONE" | Status;
 
@@ -76,13 +77,13 @@ export function ListView({ inScene, statusOf, onOpen, onQuick, onShowOnMap }: Pr
             <b>{b.street && b.houseNumber ? b.houseNumber : addressLabel(b)}</b>
             <small>
               {b.name ? b.name + " · " : ""}
-              {st && s ? `צוות ${st.team} · ${st.reporter} · ${fmtTime(st.updatedAt)}` : `${Math.round(d)} מ'`}
+              {st && s ? `${reporterLine(st)} · ${fmtTime(st.updatedAt)}` : `${Math.round(d)} מ' מהמוקד`}
               {s === "DAMAGE" && st?.tags.length ? ` · ${st.tags.join(", ")}` : ""}
             </small>
           </span>
         </button>
         <div className="lrow-quick">
-          <button title="בסריקה" className={s === "SCANNING" ? "on" : ""} onClick={() => onQuick(b, "SCANNING")}>🟡</button>
+          <button title="בסריקה" className={s === "SCANNING" ? "on" : ""} onClick={() => onQuick(b, "SCANNING")}>🔵</button>
           <button title="נסרק" className={s === "CLEAR" ? "on" : ""} onClick={() => onQuick(b, "CLEAR")}>🟢</button>
           <button title="חריג" className={s === "DAMAGE" ? "on" : ""} onClick={() => onOpen(b)}>🔴</button>
           <button title="הצג במפה" onClick={() => onShowOnMap(b)}>📍</button>
@@ -93,8 +94,8 @@ export function ListView({ inScene, statusOf, onOpen, onQuick, onShowOnMap }: Pr
 
   const FILTERS: { k: Filter; label: string }[] = [
     { k: "ALL", label: `הכל ${counts.ALL}` },
-    { k: "NONE", label: `⚪ טרם ${counts.NONE}` },
-    { k: "SCANNING", label: `🟡 ${counts.SCANNING}` },
+    { k: "NONE", label: `🟡 ממתינים ${counts.NONE}` },
+    { k: "SCANNING", label: `🔵 ${counts.SCANNING}` },
     { k: "CLEAR", label: `🟢 ${counts.CLEAR}` },
     { k: "DAMAGE", label: `🔴 ${counts.DAMAGE}` },
   ];
