@@ -166,10 +166,19 @@ export function startSync() {
     es.addEventListener("buildings", () => onBuildingsChanged?.());
     es.addEventListener("shift-code", () => shiftCodeListeners.forEach((f) => f()));
     // השרת סגר את החיבור כי קוד המשמרת הוחלף
-    es.addEventListener("auth", () => {
+    es.addEventListener("auth", (ev) => {
       es?.close();
       es = null;
-      authLost("קוד המשמרת הוחלף — נדרשת כניסה מחדש", "code_changed");
+      let reason = "code_changed";
+      try {
+        reason = JSON.parse((ev as MessageEvent).data).reason ?? reason;
+      } catch {
+        /* ברירת מחדל */
+      }
+      authLost(
+        reason === "pin_changed" ? "קוד הכניסה למפקדים עודכן — נדרשת כניסה מחדש" : "קוד המשמרת הוחלף — נדרשת כניסה מחדש",
+        reason
+      );
     });
     es.onerror = () => {
       emit({ live: false });

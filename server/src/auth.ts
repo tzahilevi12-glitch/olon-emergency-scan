@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
+import type { ShiftConfig } from "@prisma/client";
 import { prisma } from "./db.js";
 
 /**
@@ -29,9 +30,14 @@ export class AuthError extends Error {
   }
 }
 
-export const commanderPin = () => process.env.COMMANDER_PIN?.trim() || "1234";
-export const usingDefaultPin = () => !process.env.COMMANDER_PIN?.trim();
-const pinPrint = () => crypto.createHash("sha256").update("pin:" + commanderPin()).digest("hex").slice(0, 16);
+/** קוד הכניסה ההתחלתי למפקדים (רק לאתחול – הקוד הפעיל נשמר במסד הנתונים) */
+const envPin = () => process.env.COMMANDER_PIN?.trim() || "1234";
+const envPinPrint = () => crypto.createHash("sha256").update("env-pin:" + envPin()).digest("hex").slice(0, 24);
+const DEFAULT_PIN = "1234";
+
+/** מפתח מנהל-על – משמש אך ורק לאיפוס חירום (/admin-reset) */
+export const superAdminKey = () => process.env.SUPER_ADMIN_KEY?.trim() || "999999";
+export const usingDefaultSuperKey = () => !process.env.SUPER_ADMIN_KEY?.trim();
 
 export const normalizeCode = (c: string) => c.trim().toUpperCase();
 
@@ -45,10 +51,18 @@ interface ShiftCache {
   code: string;
   ver: number;
   secret: string;
+  pinHash: string; // HMAC של קוד המפקדים
   updatedAt: Date;
   updatedBy: string | null;
 }
 let cache: ShiftCache | null = null;
+
+const hashPin = (pin: string, secret: string) => crypto.createHmac("sha256", secret).update("commander-pin:" + pin).digest("hex");
+
+type Row = ShiftConfig;
+const toCache = (c: Row): ShiftCache => ({
+  code: c.activeShiftCode, ver: c.codeVersion, secret: c.secret, pinHash: c.commanderPin ?? "", updatedAt: c.updatedAt, updatedBy: c.updatedBy,
+});
 
 export async function getShiftConfig(): Promise<ShiftCache> {
   if (cache) return cache;
@@ -59,7 +73,13 @@ export async function getShiftConfig(): Promise<ShiftCache> {
       create: { id: "global", activeShiftCode: randomCode(), codeVersion: 1, secret: crypto.randomBytes(32).toString("hex") },
       update: {},
     });
-  cache = { code: c.activeShiftCode, ver: c.codeVersion, secret: c.secret, updatedAt: c.updatedAt, updatedBy: c.updatedBy };
+  // קוד המפקדים: אתחול מ-COMMANDER_PIN (או 1234), וגם כשערך המשתנה ב-Render שונה מזה שממנו אותחל
+  if (!c.commanderPin || c.commanderPinEnv !== envPinPrint())
+    c = await prisma.shiftConfig.update({
+      where: { id: "global" },
+      data: { commanderPin: hashPin(envPin(), c.secret), commanderPinEnv: envPinPrint(), commanderPinAt: new Date() },
+    });
+  cache = toCache(c);
   return cache;
 }
 
@@ -69,9 +89,30 @@ export async function setShiftCode(code: string, by: string): Promise<ShiftCache
     where: { id: "global" },
     data: { activeShiftCode: code, codeVersion: cur.ver + 1, updatedBy: by },
   });
-  cache = { code: c.activeShiftCode, ver: c.codeVersion, secret: c.secret, updatedAt: c.updatedAt, updatedBy: c.updatedBy };
+  cache = toCache(c);
   return cache;
 }
+
+/** קוד כניסה חדש למפקדים (איפוס מנהל-על) – נכנס לתוקף מיד; אסימוני מפקד קודמים נפסלים */
+export async function setCommanderPin(pin: string): Promise<ShiftCache> {
+  const cur = await getShiftConfig();
+  const c = await prisma.shiftConfig.update({
+    where: { id: "global" },
+    data: { commanderPin: hashPin(pin, cur.secret), commanderPinAt: new Date() },
+  });
+  cache = toCache(c);
+  return cache;
+}
+
+export async function checkCommanderPin(pin: string) {
+  const cfg = await getShiftConfig();
+  return !!pin && safeEqual(hashPin(pin, cfg.secret), cfg.pinHash);
+}
+export async function usingDefaultPin() {
+  const cfg = await getShiftConfig();
+  return safeEqual(hashPin(DEFAULT_PIN, cfg.secret), cfg.pinHash);
+}
+const pinPrint = (cfg: ShiftCache) => cfg.pinHash.slice(0, 16);
 
 /* ---------- אסימונים ---------- */
 const b64 = (s: string) => Buffer.from(s).toString("base64url");
@@ -82,7 +123,7 @@ export async function issueToken(info: Omit<AuthInfo, "exp" | "ver" | "ph">): Pr
   const full: AuthInfo = {
     ...info,
     ver: cfg.ver,
-    ...(info.role === "commander" ? { ph: pinPrint() } : {}),
+    ...(info.role === "commander" ? { ph: pinPrint(cfg) } : {}),
     exp: Date.now() + TOKEN_TTL_MS,
   };
   const body = b64(JSON.stringify(full));
@@ -109,8 +150,8 @@ export async function verifyToken(token: string | undefined | null): Promise<Aut
   if (!info.exp || info.exp < Date.now()) throw new AuthError(401, "תוקף הכניסה פג – נדרשת כניסה מחדש", "expired");
   if (info.role === "field" && info.ver !== cfg.ver)
     throw new AuthError(401, "קוד המשמרת הוחלף — נדרשת כניסה מחדש", "code_changed");
-  if (info.role === "commander" && info.ph !== pinPrint())
-    throw new AuthError(401, "קוד המאסטר עודכן — נדרשת כניסה מחדש", "pin_changed");
+  if (info.role === "commander" && info.ph !== pinPrint(cfg))
+    throw new AuthError(401, "קוד הכניסה למפקדים עודכן — נדרשת כניסה מחדש", "pin_changed");
   if (info.role !== "commander" && info.role !== "field") throw new AuthError(401, "נדרשת כניסה למערכת", "invalid");
   return info;
 }
@@ -146,9 +187,9 @@ const attempts = new Map<string, { n: number; until: number }>();
 const MAX_FAILS = 20; // טלפונים סלולריים חולקים לעיתים אותה כתובת IP
 const WINDOW_MS = 10 * 60 * 1000;
 
-export function checkRate(key: string) {
+export function checkRate(key: string, max = MAX_FAILS) {
   const a = attempts.get(key);
-  if (a && a.until > Date.now() && a.n >= MAX_FAILS)
+  if (a && a.until > Date.now() && a.n >= max)
     throw new AuthError(429, "יותר מדי ניסיונות כניסה שגויים – נסה שוב בעוד כמה דקות", "rate");
 }
 export function failAttempt(key: string) {

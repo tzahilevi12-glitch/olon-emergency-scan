@@ -54,6 +54,24 @@ export function disconnectStaleField(currentVer: number) {
   return n;
 }
 
+/** קוד המפקדים אופס: ניתוק כל חיבורי המפקדים (יידרשו להיכנס עם הקוד החדש) */
+export function disconnectCommanders() {
+  let n = 0;
+  for (const c of [...clients]) {
+    if (meta.get(c)?.role !== "commander") continue;
+    try {
+      c.write(`event: auth\ndata: ${JSON.stringify({ reason: "pin_changed" })}\n\n`);
+      c.end();
+    } catch {
+      /* כבר נסגר */
+    }
+    clients.delete(c);
+    meta.delete(c);
+    n++;
+  }
+  return n;
+}
+
 export function broadcast(event: string, data: unknown) {
   const msg = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   for (const c of clients) {

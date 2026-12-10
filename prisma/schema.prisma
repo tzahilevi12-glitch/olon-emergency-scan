@@ -190,6 +190,11 @@ model ShiftConfig {
   codeVersion     Int      @default(1)
   /// מפתח חתימה לאסימוני גישה (נוצר אקראית בפעם הראשונה)
   secret          String
+  /// קוד הכניסה למפקדים – נשמר כגיבוב HMAC (לא בטקסט גלוי). מאותחל מ-COMMANDER_PIN או "1234"
+  commanderPin    String?
+  /// טביעת ערך COMMANDER_PIN שממנו אותחל הקוד – שינוי המשתנה ב-Render מחליף את הקוד
+  commanderPinEnv String?
+  commanderPinAt  DateTime?
   updatedBy       String?
   updatedAt       DateTime @updatedAt
 }

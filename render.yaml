@@ -17,3 +17,6 @@ services:
       # קוד מאסטר לכניסת מפקדים (/command). אם לא הוגדר – ברירת המחדל היא 1234
       - key: COMMANDER_PIN
         sync: false
+      # סיסמת מנהל-על לעמוד /admin-reset (איפוס חירום). אם לא הוגדר – 999999
+      - key: SUPER_ADMIN_KEY
+        sync: false

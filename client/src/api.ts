@@ -64,6 +64,17 @@ export interface ShiftCodeInfo {
   defaultPin: boolean;
   disconnected?: number;
 }
+export interface AdminResetResult {
+  ok: true;
+  commanderPin: string | null;
+  shiftCode: string;
+  shiftCodeChanged: boolean;
+  commandersDisconnected: number;
+  fieldDisconnected: number;
+}
+export const adminReset = (key: string, commanderPin: string, shiftCode: string) =>
+  post<AdminResetResult>("/api/admin/reset", { key, commanderPin: commanderPin || undefined, shiftCode: shiftCode || undefined });
+
 export const fetchShiftCode = () => req<ShiftCodeInfo>("/api/shift-code");
 export const changeShiftCode = (actor: Profile, code: string | null) => post<ShiftCodeInfo>("/api/shift-code", { code, actor });
 const post = <T>(url: string, body: unknown) => req<T>(url, { method: "POST", body: JSON.stringify(body) });

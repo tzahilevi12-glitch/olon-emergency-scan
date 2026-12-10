@@ -118,7 +118,7 @@ export function ShiftCodeBox({
         </button>
       </div>
       {info?.defaultPin && (
-        <div className="scb-warn">⚠️ קוד המאסטר למפקדים הוא ברירת המחדל (1234). יש להגדיר COMMANDER_PIN בשרת (Render → Environment).</div>
+        <div className="scb-warn">⚠️ קוד הכניסה למפקדים הוא ברירת המחדל (1234). יש להגדיר COMMANDER_PIN בשרת (Render → Environment).</div>
       )}
     </div>
   );

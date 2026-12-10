@@ -4,10 +4,10 @@ import { AgencyStatus, ScanStatus } from "@prisma/client";
 import { prisma } from "./db.js";
 import { getBuildingsPayload, importBuildings } from "./buildings.js";
 import { parseAddressFile } from "./addressParser.js";
-import { addSseClient, broadcast, broadcastTo, disconnectStaleField } from "./sync.js";
+import { addSseClient, broadcast, broadcastTo, disconnectCommanders, disconnectStaleField } from "./sync.js";
 import {
-  AuthError, CODE_RE, authOf, checkRate, clearAttempts, commanderPin, failAttempt, getShiftConfig, issueToken, normalizeCode,
-  randomCode, requireAuth, safeEqual, setShiftCode, usingDefaultPin,
+  AuthError, CODE_RE, authOf, checkCommanderPin, checkRate, clearAttempts, failAttempt, getShiftConfig, issueToken, normalizeCode,
+  randomCode, requireAuth, safeEqual, setCommanderPin, setShiftCode, superAdminKey, usingDefaultPin,
 } from "./auth.js";
 import { fmtDuration, recomputeCompletion } from "./sector.js";
 
@@ -112,13 +112,13 @@ api.post("/auth/commander", h(async (req, res) => {
   const name = str(req.body?.name, 80);
   const pin = typeof req.body?.pin === "string" ? req.body.pin.trim() : "";
   if (!name) throw new HttpError(400, "יש להזין שם מפקד");
-  if (!pin || !safeEqual(pin, commanderPin())) {
+  if (!(await checkCommanderPin(pin))) {
     failAttempt(key);
     return res.status(401).json({ error: "קוד מאסטר שגוי", reason: "bad_pin" });
   }
   clearAttempts(key);
   const { token, info } = await issueToken({ role: "commander", name });
-  res.json({ token, role: info.role, exp: info.exp, defaultPin: usingDefaultPin() });
+  res.json({ token, role: info.role, exp: info.exp, defaultPin: await usingDefaultPin() });
 }));
 
 /** כניסת כוח בשטח: קוד המשמרת הפעיל */
@@ -140,6 +140,52 @@ api.post("/auth/field", h(async (req, res) => {
   res.json({ token, role: info.role, exp: info.exp });
 }));
 
+/**
+ * איפוס חירום – מנהל-על בלבד (SUPER_ADMIN_KEY). מאפס את קוד הכניסה למפקדים ו/או את קוד המשמרת,
+ * נכנס לתוקף מיד ומנתק את החיבורים שנכנסו עם הקודים הקודמים.
+ */
+api.post("/admin/reset", h(async (req, res) => {
+  const key = rateKey(req, "admin");
+  try {
+    checkRate(key, 5); // איפוס חירום – מגבלה מחמירה במיוחד
+  } catch (e) {
+    return authFail(e, res);
+  }
+  const given = typeof req.body?.key === "string" ? req.body.key.trim() : "";
+  if (!given || !safeEqual(given, superAdminKey())) {
+    failAttempt(key);
+    return res.status(403).json({ error: "סיסמת מנהל-על שגויה", reason: "bad_admin_key" });
+  }
+  clearAttempts(key);
+  const pin = typeof req.body?.commanderPin === "string" ? req.body.commanderPin.trim() : "";
+  const code = typeof req.body?.shiftCode === "string" ? normalizeCode(req.body.shiftCode) : "";
+  if (!pin && !code) throw new HttpError(400, "יש להזין לפחות קוד אחד לאיפוס (קוד מפקדים ו/או קוד משמרת)");
+  if (pin && !CODE_RE.test(pin)) throw new HttpError(400, "קוד מפקדים: 4–12 ספרות או אותיות, ללא רווחים וסימנים");
+  if (code && !CODE_RE.test(code)) throw new HttpError(400, "קוד משמרת: 4–12 ספרות או אותיות, ללא רווחים וסימנים");
+
+  let commandersDisconnected = 0;
+  let fieldDisconnected = 0;
+  if (pin) {
+    await setCommanderPin(pin);
+    commandersDisconnected = disconnectCommanders();
+  }
+  if (code) {
+    const c = await setShiftCode(code, "מנהל מערכת (איפוס חירום)");
+    fieldDisconnected = disconnectStaleField(c.ver);
+    broadcastTo("commander", "shift-code", { version: c.ver });
+  }
+  const cfg = await getShiftConfig();
+  console.warn(`[admin-reset] ${new Date().toISOString()} ip=${req.ip} pin=${pin ? "reset" : "-"} shiftCode=${code ? "reset" : "-"}`);
+  res.json({
+    ok: true,
+    commanderPin: pin || null, // מוחזר רק אם אופס (הקוד נשמר מגובב ואינו ניתן לשליפה)
+    shiftCode: cfg.code,
+    shiftCodeChanged: !!code,
+    commandersDisconnected,
+    fieldDisconnected,
+  });
+}));
+
 // מכאן והלאה: כל נקודת קצה דורשת אסימון תקף
 api.use(requireAuth);
 
@@ -157,7 +203,7 @@ const requireCommander = (res: Response) => {
 api.get("/shift-code", h(async (_req, res) => {
   requireCommander(res);
   const c = await getShiftConfig();
-  res.json({ code: c.code, version: c.ver, updatedAt: c.updatedAt, updatedBy: c.updatedBy, defaultPin: usingDefaultPin() });
+  res.json({ code: c.code, version: c.ver, updatedAt: c.updatedAt, updatedBy: c.updatedBy, defaultPin: await usingDefaultPin() });
 }));
 
 /** החלפת קוד משמרת: קוד שהוקלד, או קוד אקראי חדש. מכשירי השטח של הקוד הקודם מנותקים מיד */
@@ -172,7 +218,7 @@ api.post("/shift-code", h(async (req, res) => {
   const c = await setShiftCode(code, actor.name);
   const disconnected = disconnectStaleField(c.ver);
   broadcastTo("commander", "shift-code", { version: c.ver });
-  res.json({ code: c.code, version: c.ver, updatedAt: c.updatedAt, updatedBy: c.updatedBy, disconnected, defaultPin: usingDefaultPin() });
+  res.json({ code: c.code, version: c.ver, updatedAt: c.updatedAt, updatedBy: c.updatedBy, disconnected, defaultPin: await usingDefaultPin() });
 }));
 
 api.get("/config", (_req, res) => {

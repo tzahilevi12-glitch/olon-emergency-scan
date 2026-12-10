@@ -1016,3 +1016,19 @@ html, body { overflow-x: hidden; max-width: 100%; }
 .cmd-banner { position: relative; }
 .scb-pop { position: fixed; top: 136px; right: 16px; margin: 0; }
 .code-field input::placeholder { letter-spacing: normal; font-size: 1rem; font-weight: 500; }
+
+/* ---------- איפוס חירום (מנהל מערכת) ---------- */
+.admin-reset { background: radial-gradient(ellipse at top, #3b0a0a 0%, #0b0f19 60%); }
+.admin-reset .landing-inner { max-width: 460px; }
+.ar-title { color: #fecaca !important; text-shadow: 0 0 22px #ef444499 !important; }
+.ar-opt { font-weight: 500; color: #94a3b8; font-size: 0.8rem; }
+.ar-bad { color: #fca5a5; font-weight: 700; }
+.mega-submit.ar-reset { background: linear-gradient(180deg, #ef4444, #b91c1c) !important; box-shadow: 0 6px 20px #ef444455; }
+.ar-ok { border: 2px solid #22c55e !important; background: #052e16e6 !important; }
+.ar-ok h3 { color: #86efac; }
+.ar-codes { display: flex; flex-direction: column; gap: 10px; }
+.ar-codes > div { display: flex; flex-direction: column; gap: 4px; background: #022c22; border: 1px dashed #4ade80; border-radius: 12px; padding: 10px 12px; }
+.ar-codes small { color: #bbf7d0; font-weight: 700; }
+.ar-codes b { font: 800 1.7rem/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 4px; color: #fff; text-align: center; }
+.ar-note { color: #bbf7d0; font-size: 0.85rem; margin: 0; }
+.mega-submit.ar-copy { background: linear-gradient(180deg, #22c55e, #15803d) !important; }

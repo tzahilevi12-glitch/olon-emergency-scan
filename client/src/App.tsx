@@ -549,7 +549,7 @@ export function App() {
           try {
             const r = p.role === "commander" ? await loginCommander(p.name, secret) : await loginField(secret, p.name);
             setToken(r.token);
-            if (r.defaultPin) setTimeout(() => showToast("⚠️ קוד המאסטר הוא ברירת המחדל (1234) – יש להגדיר COMMANDER_PIN בשרת", "err"), 800);
+            if (r.defaultPin) setTimeout(() => showToast("⚠️ קוד הכניסה למפקדים הוא ברירת המחדל (1234) – יש להחליפו (COMMANDER_PIN ב-Render)", "err"), 800);
           } catch (e: any) {
             return e instanceof ApiError ? e.message : "אין חיבור לשרת – נסה שוב";
           }

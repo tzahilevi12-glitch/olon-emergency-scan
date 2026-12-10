@@ -4,6 +4,7 @@ import path from "node:path";
 import { existsSync } from "node:fs";
 import { api } from "./routes.js";
 import { autoSeedIfEmpty } from "./seedCore.js";
+import { usingDefaultSuperKey } from "./auth.js";
 
 const app = express();
 app.disable("x-powered-by");
@@ -28,5 +29,7 @@ if (existsSync(clientDir)) {
 const port = Number(process.env.PORT) || 3001;
 app.listen(port, () => {
   console.log(`[server] מאזין על פורט ${port}`);
+  if (usingDefaultSuperKey()) console.warn("[security] SUPER_ADMIN_KEY לא הוגדר – בשימוש ברירת המחדל. יש להגדיר מפתח חזק ב-Render!");
+  if (!process.env.COMMANDER_PIN?.trim()) console.warn("[security] COMMANDER_PIN לא הוגדר – קוד המפקדים ההתחלתי הוא 1234");
   autoSeedIfEmpty().catch((e) => console.error("[seed] נכשל:", e));
 });
