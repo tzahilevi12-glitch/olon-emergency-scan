@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
-import type { Building, Scene, StatusRow } from "./types";
-import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT, STATUS_META } from "./types";
+import type { Building, Scene, StatusRow, Team } from "./types";
+import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT, STATUS_META, hotLabel } from "./types";
 import { addressLabel, fmtTime, sortByAddress, timeAgo } from "./geo";
 import { computeStats, streetProgress, unionMembers, type Member, type Ops } from "./ops";
 import { reporterLine } from "./BuildingSheet";
 import { SceneTimer } from "./timer";
 
-type Tab = "falls" | "streets" | "damage" | "tasks";
+export type C2Tab = "falls" | "units" | "streets" | "damage" | "tasks";
+type Tab = C2Tab;
 
 interface Props {
   ops: Ops;
@@ -18,7 +19,16 @@ interface Props {
   onFocusBuilding(b: Building): void;
   onFocusPoints(pts: Building[]): void;
   onAddScene(): void;
+  units: Team[]; // כוחות פעילים בשטח
+  onEndShift(u: Team): void;
+  onEndAllShifts(): void;
+  tab?: C2Tab;
+  onTabChange?(t: C2Tab): void;
 }
+
+/** הזירה שהכוח משובץ / מטפל בה כרגע (לפי ניידת + ציוות) */
+export const unitScene = (u: { unit: string; teamNo: string }, scenes: Scene[]) =>
+  scenes.find((s) => s.forceStatus !== "NONE" && s.forceUnit === u.unit && s.forceTeam === u.teamNo) ?? null;
 
 export function forceLabel(s: Scene) {
   if (s.forceStatus === "NONE") return "ללא כוח";
@@ -27,7 +37,9 @@ export function forceLabel(s: Scene) {
 
 /** פאנל פו"ש – פיקוד ושליטה למפקד הכוח */
 export function CommandPanel(p: Props) {
-  const [tab, setTab] = useState<Tab>("falls");
+  const [tabLocal, setTabLocal] = useState<Tab>("falls");
+  const tab = p.tab ?? tabLocal;
+  const setTab = p.onTabChange ?? setTabLocal;
   const { ops } = p;
   const scopeScenes = p.scope === "all" ? ops.scenes : ops.scenes.filter((s) => s.id === p.scope);
   const list: Member[] = useMemo(() => unionMembers(ops, scopeScenes.map((s) => s.id)), [ops, scopeScenes]);
@@ -44,6 +56,7 @@ export function CommandPanel(p: Props) {
 
   const TABS: { k: Tab; label: string; badge?: number; alert?: boolean }[] = [
     { k: "falls", label: "מוקדי נפילה", badge: scopeScenes.length, alert: scopeScenes.some((s) => s.forceStatus === "NONE") },
+    { k: "units", label: "כוחות בשטח", badge: p.units.length },
     { k: "streets", label: "סטטוס רחובות" },
     { k: "damage", label: "נפילה ודאית", badge: damage.length, alert: damage.length > 0 },
     { k: "tasks", label: "משימות להמשך", badge: pending.length },
@@ -77,6 +90,53 @@ export function CommandPanel(p: Props) {
       </div>
 
       <div className="c2-body">
+        {tab === "units" && (
+          <div className="units-tab">
+            <div className="units-head">
+              <h4>🚓 כוחות פעילים בשטח ({p.units.length} ניידות)</h4>
+              <small className="muted">
+                {p.units.filter((u) => !unitScene(u, ops.scenes)).length} פנויים ·{" "}
+                {p.units.filter((u) => unitScene(u, ops.scenes)).length} מטפלים בזירה
+              </small>
+            </div>
+            {p.units.length === 0 && <div className="empty-state">אין כוחות רשומים במשמרת. כוחות נרשמים בכניסה דרך /field.</div>}
+            <ul className="c2-list">
+              {p.units.map((u) => {
+                const sc = unitScene(u, ops.scenes);
+                return (
+                  <li key={u.id} className={`unit-row ${sc ? "busy" : "free"}`}>
+                    <div className="unit-main">
+                      <div className="unit-top">
+                        <b>🚓 {u.unit}</b>
+                        <span>ציוות {u.teamNo}</span>
+                      </div>
+                      <div className="small">{u.name} · {u.partner}</div>
+                      <div className="small muted">
+                        כניסה למשמרת {fmtTime(u.startedAt)} · נראה לאחרונה {timeAgo(u.lastSeenAt)}
+                      </div>
+                      {sc ? (
+                        <button className="unit-tag tag-busy" onClick={() => p.onOpenScene(sc.id)}>
+                          {sc.forceStatus === "ARRIVED" ? "מטפל בזירה" : "משובץ לזירה (בדרך)"}: {sc.address ?? sc.name}
+                        </button>
+                      ) : (
+                        <span className="unit-tag tag-free">פנוי לטיפול</span>
+                      )}
+                    </div>
+                    <button className="btn btn-danger unit-end" onClick={() => p.onEndShift(u)}>
+                      🏁 סיום משמרת / הוצא מהשטח
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {p.units.length > 0 && (
+              <button className="btn btn-ghost danger-text clear-shift" onClick={p.onEndAllShifts}>
+                🔄 ניקוי משמרת קודמת (הוצאת כל הכוחות)
+              </button>
+            )}
+          </div>
+        )}
+
         {tab === "falls" && (
           <>
             {scopeScenes.length === 0 && (
@@ -100,7 +160,7 @@ export function CommandPanel(p: Props) {
                   </div>
                   <SceneTimer scene={s} compact />
                   <div className={`fall-force ${hot ? "hot" : ""}`}>
-                    {hot ? "⚠️ זירה חמה – טרם הגיע כוח!" : `🚓 ${forceLabel(s)}`}
+                    {hot ? `⚠️ ${hotLabel(s)}` : `🚓 ${forceLabel(s)}`}
                     {s.forceMembers && !hot ? <small> ({s.forceMembers})</small> : null}
                   </div>
                   <div className="agency-chips">

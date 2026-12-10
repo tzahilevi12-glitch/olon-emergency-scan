@@ -37,7 +37,7 @@ export interface SyncResponse {
   full: boolean;
   scenes: Scene[];
   statuses: StatusRow[];
-  teams: Team[];
+  units: Team[];
 }
 
 export const fetchSync = (since: number) => req<SyncResponse>(`/api/sync?since=${since}`);
@@ -72,7 +72,19 @@ export const setBuildingStatus = (
 export const fetchHistory = (buildingId: string, sceneIds: string[]) =>
   req<HistoryEvent[]>(`/api/buildings/${e(buildingId)}/history?scenes=${e(sceneIds.join(","))}`);
 
-export const heartbeat = (actor: Profile) => post<{ ok: boolean }>("/api/teams/heartbeat", { actor });
+/* ---------- משמרות / כוחות פעילים ---------- */
+const fieldActor = (p: Profile) => {
+  if (p.role !== "field") return p;
+  const { shiftId: _s, ...rest } = p;
+  return rest;
+};
+export const startShift = (actor: Profile) => post<Team>("/api/shifts/start", { actor: fieldActor(actor) });
+export const shiftHeartbeat = (actor: Profile, shiftId?: string) =>
+  post<{ ended: boolean; endedBy?: string | null; unit?: Team }>("/api/shifts/heartbeat", { actor: fieldActor(actor), shiftId });
+export const endShift = (actor: Profile, id: string) =>
+  post<{ ok: boolean; released: number }>(`/api/shifts/${e(id)}/end`, { actor: fieldActor(actor) });
+export const endAllShifts = (actor: Profile) =>
+  post<{ ok: boolean; ended: number; released: number }>("/api/shifts/end-all", { actor });
 
 export async function importFile(text: string, opts: { format: string; mode: string; token?: string }) {
   const res = await fetch(`/api/import?format=${opts.format}&mode=${opts.mode}`, {

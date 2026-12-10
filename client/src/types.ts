@@ -78,19 +78,23 @@ export interface SceneLogEvent {
   createdAt: string;
 }
 
+/** כוח פעיל בשטח (משמרת) */
 export interface Team {
   id: string;
   unit: string;
   teamNo: string;
   name: string;
   partner: string;
+  startedAt: string;
   lastSeenAt: string;
+  endedAt: string | null;
+  endedBy: string | null;
 }
 
 /** משתמש מחובר: מפקד כוח או צוות שטח */
 export type Profile =
   | { role: "commander"; name: string }
-  | { role: "field"; name: string; partner: string; team: string; unit: string };
+  | { role: "field"; name: string; partner: string; team: string; unit: string; shiftId?: string };
 
 export const RADII = [100, 200, 300, 500] as const;
 export const DAMAGE_TAGS = ["הדף / זכוכיות", "רסיסים", "פגיעה במבנה", "לכודים / נפגעים", "דליפת גז / חשמל"];
@@ -120,3 +124,7 @@ export const CLEARANCE_TEXT = "האזור נסרק לאחר נפילה, אין �
 
 export const profileLabel = (p: Profile) =>
   p.role === "commander" ? `מפקד ${p.name}` : `${p.unit} · ציוות ${p.team}`;
+
+/** זירה שהכוח שלה סיים משמרת ושוחרר – ממתינה לכוח מחליף */
+export const awaitingReplacement = (s: Scene) => s.forceStatus === "NONE" && !!s.forceArrivedAt && !s.clearedAt;
+export const hotLabel = (s: Scene) => (awaitingReplacement(s) ? "זירה חמה — ממתין לכוח מחליף" : "זירה חמה – טרם הגיע כוח!");

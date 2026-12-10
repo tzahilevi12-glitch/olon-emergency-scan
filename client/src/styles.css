@@ -683,3 +683,37 @@ code { background: #1e293b; color: #e2e8f0; }
 .fa-item .fa-ack { border-radius: 10px 0 0 10px; background: #7f1d1d; border-right: 1px solid #fca5a5; }
 .bottombar.field-bar .bb-arrive { flex: 2; min-height: 58px; font-size: 1rem; font-weight: 800; border-radius: 16px; }
 .bottombar.field-bar .bb-arrive span { font-size: 22px; }
+
+/* ===== כוחות פעילים בשטח / משמרות ===== */
+.c2-tabs { grid-template-columns: repeat(5, 1fr); }
+.c2-tabs button { font-size: 0.74rem; }
+.units-tab { display: flex; flex-direction: column; gap: 8px; }
+.units-head h4 { margin: 0; font-size: 1.05rem; }
+.unit-row {
+  display: flex; flex-direction: column; gap: 8px; background: var(--tac-card); border: 1px solid var(--tac-line);
+  border-right: 6px solid #22c55e; border-radius: 14px; padding: 10px 12px;
+}
+.unit-row.busy { border-right-color: #f97316; }
+.unit-main { display: flex; flex-direction: column; gap: 3px; }
+.unit-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.unit-top b { font-size: 1.1rem; }
+.unit-top span { font-weight: 700; color: var(--tac-muted); }
+.unit-tag { align-self: flex-start; border-radius: 9px; padding: 4px 10px; font-weight: 800; font-size: 0.85rem; border: 0; margin-top: 3px; text-align: right; }
+.tag-free { background: #0f2e1d; color: #86efac; border: 1px solid #16a34a; }
+.tag-busy { background: #3a1d07; color: #fdba74; border: 1px solid #ea580c; cursor: pointer; }
+.unit-end { min-height: 46px; font-weight: 800; }
+.clear-shift { margin-top: 6px; border: 1px dashed #b91c1c !important; min-height: 48px; font-weight: 700; }
+.units-chip {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; flex-shrink: 0; line-height: 1.1;
+  background: #3a1d07cc; border: 1px solid #ea580c; color: #fdba74; border-radius: 12px; padding: 4px 10px;
+}
+.units-chip b { font-size: 1.05rem; }
+.units-chip small { font-size: 0.68rem; }
+.units-chip.empty { background: #0b1222cc; border-color: #2c3b5c; color: var(--tac-muted); }
+.menu .menu-danger { color: #fca5a5; font-weight: 800; }
+.shift-notice {
+  background: #450a0a; border: 2px solid var(--red); color: #fecaca; border-radius: 14px; padding: 12px 14px; font-weight: 800; text-align: center;
+}
+.land-form .grid2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.land-form .grid2 label { min-width: 0; }
+.land-form input { width: 100%; min-width: 0; }

@@ -1,5 +1,5 @@
 import type { Building, Scene, StatusRow } from "./types";
-import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT } from "./types";
+import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT, awaitingReplacement } from "./types";
 import { addressLabel, fmtDateTime, fmtTime, mapsUrl, sortByAddress } from "./geo";
 import { computeStats, streetProgress, type Member } from "./ops";
 import { reporterLine } from "./BuildingSheet";
@@ -38,7 +38,7 @@ export function buildCommanderSummary(opts: {
     L.push(
       `⭕ גזרה: ${[s.radius ? `רדיוס ${s.radius} מ'` : null, s.streets.length ? `רחובות ${s.streets.join(", ")}` : null].filter(Boolean).join(" + ")}`
     );
-    if (s.forceStatus === "NONE") L.push(`🚓 כוח: ⚠️ טרם הגיע כוח לכתובת`);
+    if (s.forceStatus === "NONE") L.push(awaitingReplacement(s) ? `🚓 כוח: ⚠️ הכוח סיים משמרת – ממתין לכוח מחליף` : `🚓 כוח: ⚠️ טרם הגיע כוח לכתובת`);
     else
       L.push(
         `🚓 כוח ${s.forceStatus === "ARRIVED" ? "במקום" : "בדרך"}: ${[s.forceUnit, s.forceTeam && `ציוות ${s.forceTeam}`, s.forceMembers].filter(Boolean).join(" · ")}`
@@ -92,7 +92,9 @@ export function buildStatusMessage(opts: {
     L.push(`${s.clearedAt ? "✅" : s.forceStatus === "NONE" ? "🔴" : "🟠"} *${i + 1}. ${s.address ?? s.name}* (${fmtTime(s.createdAt)})`);
     L.push(
       s.forceStatus === "NONE"
-        ? `🚓 ⚠️ *טרם הגיע כוח* – ${tt.arrival.replace("⏱️ ", "")}`
+        ? awaitingReplacement(s)
+          ? `🚓 ⚠️ *הכוח סיים משמרת – ממתין לכוח מחליף*`
+          : `🚓 ⚠️ *טרם הגיע כוח* – ${tt.arrival.replace("⏱️ ", "")}`
         : `🚓 ${s.forceStatus === "ARRIVED" ? "במקום" : "בדרך"}: ${[s.forceUnit, s.forceTeam && `ציוות ${s.forceTeam}`].filter(Boolean).join(" · ")}${s.forceArrivedAt ? ` | ${tt.arrival.replace("⏱️ ", "")}` : ""}`
     );
     L.push(`💣 ${AGENCIES.map((a) => `${a.label}: ${AGENCY_STATUS[s[a.key]].short}`).join(" | ")}`);

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AgencyKey, AgencyStatus, Profile, Scene, SceneLogEvent, Team } from "./types";
-import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT } from "./types";
+import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT, awaitingReplacement } from "./types";
 import { fmtTime, navUrl, timeAgo } from "./geo";
 import { fetchSceneLog } from "./api";
 import type { Stats } from "./ops";
@@ -91,8 +91,8 @@ export function FallCard(p: Props) {
             <div className="force-alert">
               <span>🚨</span>
               <div>
-                <b>טרם הגיע כוח לכתובת</b>
-                <div className="small">זירה חמה – ללא כוח מטפל</div>
+                <b>{awaitingReplacement(s) ? "ממתין לכוח מחליף" : "טרם הגיע כוח לכתובת"}</b>
+                <div className="small">{awaitingReplacement(s) ? "הכוח הקודם סיים משמרת – יש לשבץ ניידת מהמשמרת החדשה" : "זירה חמה – ללא כוח מטפל"}</div>
               </div>
             </div>
           ) : (

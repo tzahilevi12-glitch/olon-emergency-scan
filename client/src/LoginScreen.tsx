@@ -3,8 +3,8 @@ import type { Profile } from "./types";
 
 /** מסך כניסה ראשי – העיר חולון · מערכת שליטה */
 export function LoginScreen({
-  initial, onSave, onCancel, forcedRole,
-}: { initial?: Profile | null; onSave(p: Profile): void; onCancel?(): void; forcedRole?: Profile["role"] | null }) {
+  initial, onSave, onCancel, forcedRole, notice,
+}: { initial?: Profile | null; onSave(p: Profile): void; onCancel?(): void; forcedRole?: Profile["role"] | null; notice?: string | null }) {
   // forcedRole: כניסה דרך /command או /field – מדלגים על מסך הבחירה
   const [role, setRole] = useState<Profile["role"] | null>(forcedRole ?? null);
   const [cmdName, setCmdName] = useState(initial?.role === "commander" ? initial.name : "");
@@ -20,6 +20,11 @@ export function LoginScreen({
   return (
     <div className="landing">
       <div className="landing-inner">
+        {notice && (
+          <div className="shift-notice" role="alert">
+            🏁 {notice}
+          </div>
+        )}
         <header className="landing-title">
           <div className="landing-badge">🚨</div>
           <h1>העיר חולון</h1>

@@ -59,8 +59,9 @@ export function syncNow(): Promise<void> {
       }
       // ניקוי סטטוסים של זירות שנסגרו
       for (const [k, r] of statuses) if (!scenes.has(r.sceneId)) statuses.delete(k);
+      // כוחות בשטח: נשמרים גם רשומות של משמרות שהסתיימו (endedAt) – כך מכשיר השטח מזהה שהוצא ע"י החפ"ק
       const teams = res.full ? new Map<string, Team>() : new Map(state.teams);
-      for (const t of res.teams ?? []) teams.set(t.id, t);
+      for (const t of res.units ?? []) teams.set(t.id, t);
       since = res.serverTime;
       emit({ scenes, statuses, teams, online: true, lastSync: Date.now() });
     } catch {

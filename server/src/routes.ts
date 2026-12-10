@@ -44,11 +44,12 @@ interface Actor {
   label: string;
 }
 
-function requireActor(body: any, role?: "commander"): Actor {
+function requireActor(body: any, role?: "commander" | "field"): Actor {
   const a = body?.actor ?? {};
   const name = str(a.name, 80);
   if (!name) throw new HttpError(400, "חסר שם מדווח – יש להתחבר מחדש");
   if (a.role === "commander") {
+    if (role === "field") throw new HttpError(403, "פעולה זו מיועדת לכוחות בשטח");
     return { role: "commander", name, partner: null, team: "מפקד", unit: null, label: `מפקד ${name}` };
   }
   if (role === "commander") throw new HttpError(403, "פעולה זו מותרת למפקד הכוח בלבד");
@@ -305,15 +306,92 @@ api.get("/scenes/:id/log", h(async (req, res) => {
   res.json(events);
 }));
 
-/* ---------- צוותים ---------- */
+/* ---------- כוחות פעילים בשטח (משמרות) ---------- */
 
-api.post("/teams/heartbeat", h(async (req, res) => {
+const unitSelect = {
+  id: true, unit: true, teamNo: true, name: true, partner: true,
+  startedAt: true, lastSeenAt: true, endedAt: true, endedBy: true, updatedAt: true,
+} as const;
+
+/** רישום / חידוש משמרת של צוות שטח. צוות שכבר פעיל (אותה ניידת + ציוות) – מתעדכן ולא משוכפל. */
+async function startOrRefreshShift(actor: Actor) {
+  const now = new Date();
+  const data = { name: actor.name, partner: actor.partner!, lastSeenAt: now };
+  const cur = await prisma.activeFieldUnit.findFirst({
+    where: { unit: actor.unit!, teamNo: actor.team, endedAt: null },
+    orderBy: { startedAt: "desc" },
+  });
+  if (cur) return prisma.activeFieldUnit.update({ where: { id: cur.id }, data, select: unitSelect });
+  return prisma.activeFieldUnit.create({ data: { ...data, unit: actor.unit!, teamNo: actor.team }, select: unitSelect });
+}
+
+/** סיום משמרת: הסרה מהכוחות הפעילים + שחרור שיוך מזירות פתוחות (הזירה חוזרת להתריע) */
+async function endShift(u: { id: string; unit: string; teamNo: string; name: string; partner: string }, actor: Actor) {
+  const now = new Date();
+  const by = actor.role === "commander" ? `חפ"ק – ${actor.name}` : `הצוות (${actor.name})`;
+  await prisma.activeFieldUnit.update({ where: { id: u.id }, data: { endedAt: now, endedBy: by } });
+  const scenes = await prisma.scene.findMany({
+    where: { closedAt: null, forceUnit: u.unit, forceTeam: u.teamNo, forceStatus: { not: "NONE" } },
+    select: { id: true },
+  });
+  for (const sc of scenes) {
+    await prisma.scene.update({
+      where: { id: sc.id },
+      // forceArrivedAt נשמר – זמן ההגעה הראשון כבר תועד; הזירה מסומנת "ממתין לכוח מחליף"
+      data: { forceStatus: "NONE", forceUnit: null, forceTeam: null, forceMembers: null, forceBy: by, forceUpdatedAt: now },
+    });
+    await logScene(sc.id, "force", `סיום משמרת: ${u.unit} · ציוות ${u.teamNo} (${u.name}, ${u.partner}) – השיוך הוסר, הזירה ממתינה לכוח מחליף`, actor);
+  }
+  return scenes.length;
+}
+
+api.post("/shifts/start", h(async (req, res) => {
+  const actor = requireActor(req.body, "field");
+  const u = await startOrRefreshShift(actor);
+  broadcast("change", { unitId: u.id });
+  res.json(u);
+}));
+
+/** דופק צוות שטח. אם המשמרת הסתיימה (למשל ע"י החפ"ק) – מחזיר ended */
+api.post("/shifts/heartbeat", h(async (req, res) => {
+  const actor = requireActor(req.body, "field");
+  const shiftId = str(req.body?.shiftId, 40);
+  if (shiftId) {
+    const u = await prisma.activeFieldUnit.findUnique({ where: { id: shiftId } });
+    if (!u || u.endedAt) return res.json({ ended: true, endedBy: u?.endedBy ?? null });
+    const upd = await prisma.activeFieldUnit.update({
+      where: { id: shiftId },
+      data: { lastSeenAt: new Date(), name: actor.name, partner: actor.partner! },
+      select: unitSelect,
+    });
+    return res.json({ ended: false, unit: upd });
+  }
+  // מכשיר ללא מזהה משמרת (גרסה קודמת / רישום שנכשל) – רושמים עכשיו
+  const u = await startOrRefreshShift(actor);
+  broadcast("change", { unitId: u.id });
+  res.json({ ended: false, unit: u });
+}));
+
+api.post("/shifts/:id/end", h(async (req, res) => {
   const actor = requireActor(req.body);
-  if (actor.role !== "field") return res.json({ ok: true });
-  const id = `${actor.unit}|${actor.team}`;
-  const data = { unit: actor.unit!, teamNo: actor.team, name: actor.name, partner: actor.partner!, lastSeenAt: new Date() };
-  await prisma.team.upsert({ where: { id }, create: { id, ...data }, update: data });
-  res.json({ ok: true });
+  const u = await prisma.activeFieldUnit.findUnique({ where: { id: String(req.params.id) } });
+  if (!u) throw new HttpError(404, "הכוח לא נמצא");
+  if (actor.role === "field" && (actor.unit !== u.unit || actor.team !== u.teamNo))
+    throw new HttpError(403, "ניתן לסיים רק את המשמרת של הצוות שלך");
+  if (u.endedAt) return res.json({ ok: true, released: 0 });
+  const released = await endShift(u, actor);
+  broadcast("change", { unitId: u.id });
+  res.json({ ok: true, released });
+}));
+
+/** חילוף משמרת מלא – הוצאת כל הכוחות (מפקד בלבד) */
+api.post("/shifts/end-all", h(async (req, res) => {
+  const actor = requireActor(req.body, "commander");
+  const units = await prisma.activeFieldUnit.findMany({ where: { endedAt: null } });
+  let released = 0;
+  for (const u of units) released += await endShift(u, actor);
+  broadcast("change", { all: true });
+  res.json({ ok: true, ended: units.length, released });
 }));
 
 /* ---------- סנכרון ---------- */
@@ -327,8 +405,7 @@ api.get("/sync", h(async (req, res) => {
   const sinceMs = Number(req.query.since) || 0;
   const since = new Date(Math.max(0, sinceMs - 5000));
   const full = sinceMs === 0;
-  const teamsSince = new Date(Date.now() - 12 * 3600 * 1000);
-  const [scenes, statuses, teams] = await Promise.all([
+  const [scenes, statuses, units] = await Promise.all([
     prisma.scene.findMany({
       where: full ? { closedAt: null } : { updatedAt: { gte: since } },
       select: sceneSelect,
@@ -339,12 +416,14 @@ api.get("/sync", h(async (req, res) => {
         : { updatedAt: { gte: since } },
       select: statusSelect,
     }),
-    prisma.team.findMany({
-      where: full ? { lastSeenAt: { gte: teamsSince } } : { updatedAt: { gte: since } },
-      orderBy: { lastSeenAt: "desc" },
+    // מלא: כל הכוחות הפעילים. דלתא: כל שינוי, כולל משמרות שהסתיימו (כדי שהלקוח יסיר אותן)
+    prisma.activeFieldUnit.findMany({
+      where: full ? { endedAt: null } : { updatedAt: { gte: since } },
+      orderBy: { startedAt: "asc" },
+      select: unitSelect,
     }),
   ]);
-  res.json({ serverTime, full, scenes, statuses, teams });
+  res.json({ serverTime, full, scenes, statuses, units });
 }));
 
 api.get("/events", (_req, res) => {

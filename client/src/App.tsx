@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgencyKey, AgencyStatus, Building, Profile, Scene, Status, StatusRow } from "./types";
-import { profileLabel } from "./types";
+import { awaitingReplacement, hotLabel, profileLabel } from "./types";
 import { MapView, type BaseLayer, type DraftSector, type MapHandle } from "./MapView";
 import { SearchBar } from "./SearchBar";
 import { LoginScreen } from "./LoginScreen";
 import { BuildingSheet } from "./BuildingSheet";
 import { FallCard } from "./FallCard";
 import { SceneEditor, type SceneDraft } from "./SceneEditor";
-import { CommandPanel, forceLabel } from "./CommandPanel";
+import { CommandPanel, forceLabel, unitScene, type C2Tab } from "./CommandPanel";
 import { ListView } from "./ListView";
 import { ImportModal } from "./ImportModal";
 import {
-  ApiError, createScene, fetchBuildings, fetchConfig, heartbeat, setAgency, setBuildingStatus, setClearance,
-  setForce, updateScene,
+  ApiError, createScene, endAllShifts, endShift, fetchBuildings, fetchConfig, setAgency, setBuildingStatus, setClearance,
+  setForce, shiftHeartbeat, startShift, updateScene,
 } from "./api";
 import {
   applyOptimistic, confirmStatus, revertOptimistic, setBuildingsChangedHandler, startSync, statusKey, syncNow,
@@ -60,6 +60,8 @@ export function App() {
   // נתיב ישיר: /command = פאנל חפ"ק מפקד כוח, /field = כוחות בשטח, / = מסך בחירה
   const [routeRole] = useState(routeRoleFromPath);
   const [editProfile, setEditProfile] = useState(false);
+  const [c2Tab, setC2Tab] = useState<C2Tab>("falls");
+  const [shiftNotice, setShiftNotice] = useState<string | null>(null);
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const sync = useSync();
@@ -118,14 +120,57 @@ export function App() {
   useEffect(() => localStorage.setItem(LS.labels, labelsOverlay ? "1" : "0"), [labelsOverlay]);
   useEffect(() => localStorage.setItem(LS.scope, scope), [scope]);
 
-  // דופק צוות שטח – לרשימת הצוותים הזמינים אצל המפקד
+  /* ---------- משמרת: רישום, דופק, סיום ---------- */
+  const saveProfile = useCallback((p: Profile | null) => {
+    if (p) sessionStorage.setItem(LS.profile, JSON.stringify(p));
+    else sessionStorage.removeItem(LS.profile);
+    setProfile(p);
+  }, []);
+
+  /** המשמרת הסתיימה (ע"י החפ"ק או ע"י הצוות) – חזרה למסך הרישום */
+  const shiftEnded = useCallback(
+    (notice: string | null) => {
+      saveProfile(null);
+      setShiftNotice(notice);
+      setSelectedId(null);
+      setOpenSceneId(null);
+      setArrivalSheet(false);
+      setMenuOpen(false);
+      if (window.location.pathname !== "/field") window.history.replaceState(null, "", "/field");
+    },
+    [saveProfile]
+  );
+
+  // דופק כל 30 שניות: מעדכן "נראה לאחרונה", ומגלה אם החפ"ק סיים את המשמרת
   useEffect(() => {
     if (profile?.role !== "field") return;
-    const beat = () => heartbeat(profile).catch(() => {});
-    beat();
-    const t = setInterval(beat, 60000);
-    return () => clearInterval(t);
-  }, [profile]);
+    let alive = true;
+    const beat = async () => {
+      try {
+        const r = await shiftHeartbeat(profile, profile.shiftId);
+        if (!alive) return;
+        if (r.ended) shiftEnded("המשמרת הסתיימה ע\"י החפ\"ק");
+        else if (r.unit && r.unit.id !== profile.shiftId) saveProfile({ ...profile, shiftId: r.unit.id });
+      } catch {
+        /* אין רשת – ננסה שוב בדופק הבא */
+      }
+    };
+    // מיד אחרי רישום הבקשה startShift בדרך – הדופק הראשון מושהה כדי לא לרשום פעמיים
+    const first = setTimeout(beat, profile.shiftId ? 0 : 8000);
+    const t = setInterval(beat, 30000);
+    return () => {
+      alive = false;
+      clearTimeout(first);
+      clearInterval(t);
+    };
+  }, [profile, shiftEnded, saveProfile]);
+
+  // סנכרון חי (SSE): המשמרת של המכשיר הזה סומנה כמסתיימת
+  const myShiftId = profile?.role === "field" ? profile.shiftId : undefined;
+  const myShiftEnded = myShiftId ? !!sync.teams.get(myShiftId)?.endedAt : false;
+  useEffect(() => {
+    if (myShiftEnded) shiftEnded("המשמרת הסתיימה ע\"י החפ\"ק");
+  }, [myShiftEnded, shiftEnded]);
 
   // זירה שנסגרה – חזרה לתצוגת כל העיר
   useEffect(() => {
@@ -191,7 +236,11 @@ export function App() {
     });
   const selectedScenes = selected ? (ops.buildingScenes.get(selected.id) ?? []).map((id) => sync.scenes.get(id)!).filter(Boolean) : [];
   const openScene = openSceneId ? sync.scenes.get(openSceneId) ?? null : null;
-  const teams = useMemo(() => [...sync.teams.values()].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt)), [sync.teams]);
+  // כוחות פעילים בשטח (ללא משמרות שהסתיימו)
+  const teams = useMemo(
+    () => [...sync.teams.values()].filter((t) => !t.endedAt).sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
+    [sync.teams]
+  );
 
   const draftSector: DraftSector | null =
     draft && draft.lat !== null && draft.lng !== null
@@ -389,11 +438,17 @@ export function App() {
     return (
       <LoginScreen
         initial={profile}
-        forcedRole={routeRole}
+        forcedRole={routeRole ?? (shiftNotice ? "field" : null)}
+        notice={shiftNotice}
         onSave={(p) => {
-          sessionStorage.setItem(LS.profile, JSON.stringify(p));
-          setProfile(p);
+          saveProfile(p);
           setEditProfile(false);
+          setShiftNotice(null);
+          // רישום הכוח כ"פעיל בשטח" (משמרת חדשה, או חידוש משמרת קיימת של אותה ניידת + ציוות)
+          if (p.role === "field")
+            startShift(p)
+              .then((u) => saveProfile({ ...p, shiftId: u.id }))
+              .catch(() => showToast("הרישום למשמרת לא הושלם – ננסה שוב אוטומטית", "err"));
           // הכתובת משקפת את התפקיד – רענון / שמירה למסך הבית יחזירו לאותו פאנל
           const target = p.role === "commander" ? "/command" : "/field";
           if (window.location.pathname !== target) window.history.replaceState(null, "", target + window.location.search);
@@ -426,7 +481,7 @@ export function App() {
             <div className="hot-list">
               {hot.map((s) => (
                 <button key={s.id} onClick={() => openFall(s.id)}>
-                  {s.address ?? s.name} · {fmtTime(s.createdAt)}
+                  {s.address ?? s.name} · {awaitingReplacement(s) ? "ממתין לכוח מחליף" : fmtTime(s.createdAt)}
                 </button>
               ))}
             </div>
@@ -459,6 +514,16 @@ export function App() {
                 <b>🎖️ {profile.name}</b>
               </div>
             </div>
+            <button
+              className={`units-chip ${teams.length ? "" : "empty"}`}
+              onClick={() => {
+                setC2Tab("units");
+                if (!isWide) setView("panel");
+              }}
+            >
+              <b>🚓 {teams.length}</b>
+              <small>ניידות בשטח</small>
+            </button>
             <div className="ops-timers">
               {ops.scenes.length === 0 && <span className="muted small">אין מוקדי נפילה פעילים</span>}
               {ops.scenes.map((sc) => (
@@ -511,14 +576,26 @@ export function App() {
             <button onClick={() => setLabelsOverlay((v) => !v)}>
               {labelsOverlay ? "🏷️ הסתר שמות רחובות מעל התצ\"א" : "🏷️ הצג שמות רחובות מעל התצ\"א"}
             </button>
-            <button
-              onClick={() => {
-                sessionStorage.removeItem(LS.profile);
-                setProfile(null);
-              }}
-            >
-              🚪 יציאה
-            </button>
+            {profile.role === "field" ? (
+              <button
+                className="menu-danger"
+                onClick={async () => {
+                  if (!confirm("לסיים את המשמרת? הצוות יוסר מרשימת הכוחות הפעילים בחפ\"ק" + (ops.scenes.some((x) => x.forceUnit === profile.unit && x.forceTeam === profile.team && x.forceStatus !== "NONE") ? ", והזירה שבטיפולכם תחזור להמתין לכוח מחליף." : ".")))
+                    return;
+                  try {
+                    if (profile.shiftId) await endShift(profile, profile.shiftId);
+                    void syncNow();
+                    shiftEnded("המשמרת הסתיימה – תודה! ניתן להירשם מחדש למשמרת הבאה");
+                  } catch (e: any) {
+                    showToast(e?.message ?? "שגיאת תקשורת – נסה שוב", "err");
+                  }
+                }}
+              >
+                🏁 סיום משמרת / יציאה
+              </button>
+            ) : (
+              <button onClick={() => saveProfile(null)}>🚪 יציאה</button>
+            )}
             <div className="menu-foot muted small">
               {buildings.length.toLocaleString("he-IL")} מבנים במערכת · {connText}
             </div>
@@ -620,6 +697,31 @@ export function App() {
                   setTimeout(() => mapRef.current?.fitPoints(pts), 50);
                 }}
                 onAddScene={() => startDraft(null, null)}
+                units={teams}
+                tab={c2Tab}
+                onTabChange={setC2Tab}
+                onEndShift={async (u) => {
+                  const sc = unitScene(u, ops.scenes);
+                  if (!confirm(`לסיים משמרת ל-${u.unit} · ציוות ${u.teamNo} (${u.name}, ${u.partner})?${sc ? `\nהשיוך לזירה ${sc.address ?? sc.name} יוסר והזירה תחזור להתריע "ממתין לכוח מחליף".` : ""}`))
+                    return;
+                  try {
+                    const r = await endShift(profile, u.id);
+                    showToast(`🏁 ${u.unit} הוצא מהשטח${r.released ? ` · ${r.released} זירות ממתינות לכוח מחליף` : ""}`, "ok");
+                    void syncNow();
+                  } catch (e: any) {
+                    showToast(e?.message ?? "שגיאה", "err");
+                  }
+                }}
+                onEndAllShifts={async () => {
+                  if (!confirm(`חילוף משמרת: להוציא את כל ${teams.length} הכוחות מהשטח?\nכל השיוכים לזירות יוסרו והזירות יחזרו להתריע "ממתין לכוח מחליף".`)) return;
+                  try {
+                    const r = await endAllShifts(profile);
+                    showToast(`🔄 המשמרת נוקתה: ${r.ended} כוחות הוצאו${r.released ? ` · ${r.released} זירות ממתינות לכוח מחליף` : ""}`, "ok");
+                    void syncNow();
+                  } catch (e: any) {
+                    showToast(e?.message ?? "שגיאה", "err");
+                  }
+                }}
               />
             ) : (
               <div className="field-panel">
@@ -764,7 +866,7 @@ export function App() {
                     <b>{s.clearedAt ? "✅" : isHot ? "🚨" : "💥"} {s.address ?? s.name}</b>
                     <small>{fmtTime(s.createdAt)}</small>
                   </div>
-                  <div className={`fall-force ${isHot ? "hot" : ""}`}>{isHot ? "⚠️ זירה חמה – טרם הגיע כוח!" : s.clearedAt ? "✅ זוכה ע\"י חבלן" : `🚓 ${forceLabel(s)}`}</div>
+                  <div className={`fall-force ${isHot ? "hot" : ""}`}>{isHot ? `⚠️ ${hotLabel(s)}` : s.clearedAt ? "✅ זוכה ע\"י חבלן" : `🚓 ${forceLabel(s)}`}</div>
                   <small>נסרקו {st.scanned}/{st.total} ({st.pct}%) · 🔴 {st.damage}</small>
                 </button>
               );

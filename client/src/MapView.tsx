@@ -2,8 +2,19 @@ import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import type { Building, Scene, StatusRow } from "./types";
-import { CLEARANCE_TEXT } from "./types";
+import { CLEARANCE_TEXT, hotLabel } from "./types";
 import { HOLON_CENTER, addressLabel, convexHull, fmtTime } from "./geo";
+
+// הגנה: Leaflet עלול לבצע ציור מתוזמן (requestAnimationFrame) על canvas שכבר הוסר כשהמפה נסגרת
+// באמצע עדכון (למשל מכשיר שטח שהוצא ע"י החפ"ק). מדלגים על ציור כשאין הקשר ציור.
+{
+  const proto = L.Canvas.prototype as unknown as { _redraw(): void; _ctx?: CanvasRenderingContext2D };
+  const orig = proto._redraw;
+  proto._redraw = function (this: typeof proto) {
+    if (!this._ctx) return;
+    orig.call(this);
+  };
+}
 
 export type BaseLayer = "sat" | "street";
 
@@ -133,6 +144,11 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     return () => {
       ro.disconnect();
       if (watchRef.current !== null) navigator.geolocation.clearWatch(watchRef.current);
+      // עצירת אנימציות לפני הסרה (למשל יציאה למסך הרישום באמצע מעבר זום) – מונע ציור על canvas שכבר הוסר
+      cancelAnimationFrame(rafRef.current);
+      map.stop();
+      map.off();
+      for (const g of [l.scenes, l.draft, l.buildings, l.streetNames, l.highlight, l.me]) g?.clearLayers();
       map.remove();
       mapRef.current = null;
     };
@@ -348,7 +364,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
       if (cleared) {
         html = `<div class="fall-pin cleared ${focused ? "focused" : ""}"><span>✅</span><div><b>${title}</b><em>${CLEARANCE_TEXT}</em><i>${fmtTime(s.clearedAt!)} · ${esc(s.clearedBy ?? "")}</i></div></div>`;
       } else if (hot) {
-        html = `<div class="fall-ring"></div><div class="fall-pin hot ${focused ? "focused" : ""}"><span>🚨</span><div><b>${title}</b><em>זירה חמה – ללא כוח!</em></div></div>`;
+        html = `<div class="fall-ring"></div><div class="fall-pin hot ${focused ? "focused" : ""}"><span>🚨</span><div><b>${title}</b><em>${esc(hotLabel(s))}</em></div></div>`;
       } else if (s.forceStatus === "ASSIGNED") {
         html = `<div class="fall-pin enroute ${focused ? "focused" : ""}"><span>🚓</span><div><b>${title}</b><em>כוח בדרך: ${esc(s.forceUnit ?? s.forceTeam ?? "")}</em></div></div>`;
       } else {
@@ -425,7 +441,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
           zIndexOffset: -500,
         })
       );
-      setTimeout(() => l.highlight?.clearLayers(), 6000);
+      setTimeout(() => mapRef.current && l.highlight?.clearLayers(), 6000);
     },
     locate() {
       const map = mapRef.current;
