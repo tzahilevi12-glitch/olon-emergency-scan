@@ -2,7 +2,7 @@ services:
   - type: web
     name: holon-emergency-scan
     runtime: node
-    plan: starter
+    plan: free
     region: frankfurt
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
