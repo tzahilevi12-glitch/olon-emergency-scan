@@ -978,3 +978,41 @@ html, body { overflow-x: hidden; max-width: 100%; }
 .app.mobile .fall-alert-strip > b { display: none; }
 .app.mobile .fall-alert-strip .fa-item button:first-child { font-size: 0.82rem; padding: 6px 10px; }
 .m-id { flex-basis: 40%; }
+
+/* ==========================================================================
+   בקרת גישה: קוד משמרת
+   ========================================================================== */
+.login-error {
+  background: #450a0a; border: 2px solid #ef4444; color: #fecaca; border-radius: 12px; padding: 10px 12px;
+  font-weight: 800; text-align: center; animation: shake 0.35s ease-in-out;
+}
+.code-field { border: 2px solid #38bdf8; background: #0c2340aa; border-radius: 14px; padding: 10px 12px; color: #bae6fd; font-weight: 800; }
+.code-field input { font-size: 1.35rem !important; font-weight: 800; letter-spacing: 3px; text-align: center; text-transform: uppercase; }
+
+.scb { position: relative; margin: 10px; padding: 12px; border-radius: 14px; background: #0f1d36; border: 1px solid #2b4a7a; color: #e2e8f0; display: flex; flex-direction: column; gap: 8px; }
+.scb-head { display: flex; justify-content: space-between; align-items: center; }
+.scb-x { background: none; border: 0; color: #94a3b8; font-size: 18px; }
+.scb-code-row { display: flex; gap: 8px; align-items: stretch; flex-wrap: wrap; }
+.scb-code {
+  flex: 0 0 auto; min-width: 130px; padding: 6px 14px; border-radius: 12px; border: 2px dashed #38bdf8; background: #08142a; color: #7dd3fc;
+  font: 800 1.6rem/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 4px;
+}
+.scb-share { flex: 1; min-width: 170px; min-height: 48px; border-radius: 12px; border: 0; background: linear-gradient(180deg, #22c55e, #15803d); color: #fff; font-weight: 800; }
+.scb-meta { font-size: 0.75rem; color: #94a3b8; }
+.scb-change { display: flex; gap: 8px; flex-wrap: wrap; }
+.scb-change input {
+  flex: 1; min-width: 150px; min-height: 44px; border-radius: 10px; border: 1px solid #26334f; background: #0b1324; color: #fff;
+  padding: 0 10px; font-weight: 700; text-transform: uppercase;
+}
+.scb-btn { min-height: 44px; border-radius: 10px; border: 1px solid #f59e0b; background: #3a2406; color: #fde68a; font-weight: 800; padding: 0 12px; }
+.scb-btn:disabled, .scb-share:disabled { opacity: 0.45; }
+.scb-warn { font-size: 0.78rem; color: #fde68a; background: #3a2406; border-radius: 10px; padding: 6px 8px; }
+.scb-chip {
+  display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 12px; border: 1px solid #2b4a7a; background: #0f1d36; color: #bae6fd; white-space: nowrap;
+}
+.scb-chip b { font-family: ui-monospace, Menlo, monospace; letter-spacing: 2px; color: #fff; }
+.scb-chip small { font-size: 0.72rem; }
+.scb-pop { position: absolute; z-index: 1300; top: 100%; margin-top: 6px; width: min(440px, 92vw); box-shadow: 0 12px 30px #000c; }
+.cmd-banner { position: relative; }
+.scb-pop { position: fixed; top: 136px; right: 16px; margin: 0; }
+.code-field input::placeholder { letter-spacing: normal; font-size: 1rem; font-weight: 500; }

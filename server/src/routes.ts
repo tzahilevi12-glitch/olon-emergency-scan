@@ -4,7 +4,11 @@ import { AgencyStatus, ScanStatus } from "@prisma/client";
 import { prisma } from "./db.js";
 import { getBuildingsPayload, importBuildings } from "./buildings.js";
 import { parseAddressFile } from "./addressParser.js";
-import { addSseClient, broadcast, sseClientCount } from "./sync.js";
+import { addSseClient, broadcast, broadcastTo, disconnectStaleField } from "./sync.js";
+import {
+  AuthError, CODE_RE, authOf, checkRate, clearAttempts, commanderPin, failAttempt, getShiftConfig, issueToken, normalizeCode,
+  randomCode, requireAuth, safeEqual, setShiftCode, usingDefaultPin,
+} from "./auth.js";
 import { fmtDuration, recomputeCompletion } from "./sector.js";
 
 export const api = Router();
@@ -86,7 +90,89 @@ async function logScene(sceneId: string, kind: string, text: string, actor: Acto
 
 api.get("/health", h(async (_req, res) => {
   await prisma.$queryRaw`SELECT 1`;
-  res.json({ ok: true, time: new Date().toISOString(), clients: sseClientCount() });
+  res.json({ ok: true });
+}));
+
+/* ---------- כניסה ובקרת גישה (ציבורי – כל השאר חסום) ---------- */
+
+const rateKey = (req: Request, kind: string) => `${kind}:${req.ip ?? "?"}`;
+const authFail = (e: unknown, res: Response) => {
+  if (e instanceof AuthError) return res.status(e.status).json({ error: e.message, reason: e.reason });
+  throw e;
+};
+
+/** כניסת מפקד: שם + קוד מאסטר (COMMANDER_PIN) */
+api.post("/auth/commander", h(async (req, res) => {
+  const key = rateKey(req, "cmd");
+  try {
+    checkRate(key);
+  } catch (e) {
+    return authFail(e, res);
+  }
+  const name = str(req.body?.name, 80);
+  const pin = typeof req.body?.pin === "string" ? req.body.pin.trim() : "";
+  if (!name) throw new HttpError(400, "יש להזין שם מפקד");
+  if (!pin || !safeEqual(pin, commanderPin())) {
+    failAttempt(key);
+    return res.status(401).json({ error: "קוד מאסטר שגוי", reason: "bad_pin" });
+  }
+  clearAttempts(key);
+  const { token, info } = await issueToken({ role: "commander", name });
+  res.json({ token, role: info.role, exp: info.exp, defaultPin: usingDefaultPin() });
+}));
+
+/** כניסת כוח בשטח: קוד המשמרת הפעיל */
+api.post("/auth/field", h(async (req, res) => {
+  const key = rateKey(req, "field");
+  try {
+    checkRate(key);
+  } catch (e) {
+    return authFail(e, res);
+  }
+  const code = typeof req.body?.code === "string" ? normalizeCode(req.body.code) : "";
+  const cfg = await getShiftConfig();
+  if (!code || !safeEqual(code, cfg.code)) {
+    failAttempt(key);
+    return res.status(401).json({ error: "קוד משמרת שגוי — פנה למפקד הגזרה", reason: "bad_code" });
+  }
+  clearAttempts(key);
+  const { token, info } = await issueToken({ role: "field", name: str(req.body?.name, 80) ?? undefined });
+  res.json({ token, role: info.role, exp: info.exp });
+}));
+
+// מכאן והלאה: כל נקודת קצה דורשת אסימון תקף
+api.use(requireAuth);
+
+api.get("/auth/check", (_req, res) => {
+  const a = authOf(res);
+  res.json({ ok: true, role: a.role, exp: a.exp });
+});
+
+/* ---------- קוד משמרת (מפקד בלבד) ---------- */
+
+const requireCommander = (res: Response) => {
+  if (authOf(res).role !== "commander") throw new HttpError(403, "פעולה זו מותרת למפקד הכוח בלבד");
+};
+
+api.get("/shift-code", h(async (_req, res) => {
+  requireCommander(res);
+  const c = await getShiftConfig();
+  res.json({ code: c.code, version: c.ver, updatedAt: c.updatedAt, updatedBy: c.updatedBy, defaultPin: usingDefaultPin() });
+}));
+
+/** החלפת קוד משמרת: קוד שהוקלד, או קוד אקראי חדש. מכשירי השטח של הקוד הקודם מנותקים מיד */
+api.post("/shift-code", h(async (req, res) => {
+  requireCommander(res);
+  const actor = requireActor(req.body, "commander");
+  const typed = typeof req.body?.code === "string" && req.body.code.trim() ? normalizeCode(req.body.code) : null;
+  if (typed && !CODE_RE.test(typed)) throw new HttpError(400, "קוד משמרת: 4–12 ספרות או אותיות, ללא רווחים וסימנים");
+  const cur = await getShiftConfig();
+  let code = typed ?? randomCode();
+  while (!typed && code === cur.code) code = randomCode();
+  const c = await setShiftCode(code, actor.name);
+  const disconnected = disconnectStaleField(c.ver);
+  broadcastTo("commander", "shift-code", { version: c.ver });
+  res.json({ code: c.code, version: c.ver, updatedAt: c.updatedAt, updatedBy: c.updatedBy, disconnected, defaultPin: usingDefaultPin() });
 }));
 
 api.get("/config", (_req, res) => {
@@ -488,7 +574,7 @@ api.get("/sync", h(async (req, res) => {
 }));
 
 api.get("/events", (_req, res) => {
-  addSseClient(res);
+  addSseClient(res, authOf(res));
 });
 
 /* ---------- סטטוס בניין ---------- */

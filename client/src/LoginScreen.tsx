@@ -4,7 +4,14 @@ import type { Profile } from "./types";
 /** מסך כניסה ראשי – העיר חולון · מערכת שליטה */
 export function LoginScreen({
   initial, onSave, onCancel, forcedRole, notice,
-}: { initial?: Profile | null; onSave(p: Profile): void; onCancel?(): void; forcedRole?: Profile["role"] | null; notice?: string | null }) {
+}: {
+  initial?: Profile | null;
+  /** secret = קוד מאסטר (מפקד) או קוד משמרת (שטח). מחזיר הודעת שגיאה, או null בהצלחה */
+  onSave(p: Profile, secret: string): Promise<string | null>;
+  onCancel?(): void;
+  forcedRole?: Profile["role"] | null;
+  notice?: string | null;
+}) {
   // forcedRole: כניסה דרך /command או /field – מדלגים על מסך הבחירה
   const [role, setRole] = useState<Profile["role"] | null>(forcedRole ?? null);
   const [cmdName, setCmdName] = useState(initial?.role === "commander" ? initial.name : "");
@@ -13,16 +20,34 @@ export function LoginScreen({
   const [partner, setPartner] = useState(f?.partner ?? "");
   const [team, setTeam] = useState(f?.team ?? "");
   const [unit, setUnit] = useState(f?.unit ?? "");
+  const [pin, setPin] = useState("");
+  // קישור הכניסה מהמפקד יכול לכלול את הקוד: /field?code=XXXX
+  const [code, setCode] = useState(() => new URLSearchParams(window.location.search).get("code") ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  const fieldOk = [name, partner, team, unit].every((v) => v.trim().length > 0);
-  const cmdOk = cmdName.trim().length > 1;
+  const fieldOk = code.trim().length > 0 && [name, partner, team, unit].every((v) => v.trim().length > 0);
+  const cmdOk = cmdName.trim().length > 1 && pin.trim().length > 0;
+
+  const submit = async (p: Profile, secret: string) => {
+    setBusy(true);
+    setError(null);
+    const err = await onSave(p, secret.trim());
+    setBusy(false);
+    if (err) setError(err);
+  };
+  const errBox = error && (
+    <div className="login-error" role="alert">
+      ⛔ {error}
+    </div>
+  );
 
   return (
     <div className="landing">
       <div className="landing-inner">
         {notice && (
           <div className="shift-notice" role="alert">
-            🏁 {notice}
+            {notice}
           </div>
         )}
         <header className="landing-title">
@@ -60,7 +85,7 @@ export function LoginScreen({
             className="land-form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (cmdOk) onSave({ role: "commander", name: cmdName.trim() });
+              if (cmdOk && !busy) void submit({ role: "commander", name: cmdName.trim() }, pin);
             }}
           >
             <h3>🎖️ כניסת מפקד כוח</h3>
@@ -68,8 +93,23 @@ export function LoginScreen({
               שם מלא של מפקד המשמרת
               <input autoFocus value={cmdName} onChange={(e) => setCmdName(e.target.value)} placeholder='לדוגמה: רס"ר צחי לוי' />
             </label>
-            <button className="mega-submit" disabled={!cmdOk} type="submit">
-              כניסה לחפ"ק
+            <label>
+              🔐 קוד מאסטר למפקדים
+              <input
+                type="password"
+                inputMode="text"
+                autoComplete="current-password"
+                value={pin}
+                onChange={(e) => {
+                  setPin(e.target.value);
+                  setError(null);
+                }}
+                placeholder="••••"
+              />
+            </label>
+            {errBox}
+            <button className="mega-submit" disabled={!cmdOk || busy} type="submit">
+              {busy ? "מתחבר…" : "כניסה לחפ\"ק"}
             </button>
             <button type="button" className="land-link" onClick={() => (forcedRole ? (window.location.href = "/") : setRole(null))}>
               ← חזרה
@@ -82,15 +122,32 @@ export function LoginScreen({
             className="land-form"
             onSubmit={(e) => {
               e.preventDefault();
-              if (fieldOk)
-                onSave({ role: "field", name: name.trim(), partner: partner.trim(), team: team.trim(), unit: unit.trim() });
+              if (fieldOk && !busy)
+                void submit({ role: "field", name: name.trim(), partner: partner.trim(), team: team.trim(), unit: unit.trim() }, code);
             }}
           >
             <h3>🚓 ציוות כוחות בשטח</h3>
+            <label className="code-field">
+              🔑 קוד משמרת (מהמפקד) *
+              <input
+                autoFocus
+                value={code}
+                onChange={(e) => {
+                  setCode(e.target.value);
+                  setError(null);
+                }}
+                placeholder="הקוד שקיבלתם מהמפקד"
+                autoCapitalize="characters"
+                autoComplete="off"
+                spellCheck={false}
+                dir="ltr"
+              />
+            </label>
+            {errBox}
             <div className="grid2">
               <label>
                 שם מלא *
-                <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="דני כהן" autoComplete="name" />
+                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="דני כהן" autoComplete="name" />
               </label>
               <label>
                 שם שותף *
@@ -106,8 +163,8 @@ export function LoginScreen({
               </label>
             </div>
             <p className="land-note">הפרטים יוצמדו אוטומטית לכל דיווח סריקה והתייצבות בזירה.</p>
-            <button className="mega-submit field" disabled={!fieldOk} type="submit">
-              כניסה לממשק סריקה
+            <button className="mega-submit field" disabled={!fieldOk || busy} type="submit">
+              {busy ? "בודק קוד…" : "כניסה לממשק סריקה"}
             </button>
             <button type="button" className="land-link" onClick={() => (forcedRole ? (window.location.href = "/") : setRole(null))}>
               ← חזרה

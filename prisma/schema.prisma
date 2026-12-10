@@ -181,3 +181,15 @@ model SimState {
   startedBy String?
   updatedAt DateTime  @updatedAt
 }
+
+/// בקרת גישה: קוד המשמרת הפעיל לכוחות בשטח (שורה יחידה, id = "global")
+model ShiftConfig {
+  id              String   @id @default("global")
+  activeShiftCode String
+  /// עולה בכל החלפת קוד – אסימוני גישה של קוד קודם נפסלים
+  codeVersion     Int      @default(1)
+  /// מפתח חתימה לאסימוני גישה (נוצר אקראית בפעם הראשונה)
+  secret          String
+  updatedBy       String?
+  updatedAt       DateTime @updatedAt
+}

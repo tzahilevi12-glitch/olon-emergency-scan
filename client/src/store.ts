@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { fetchSync } from "./api";
+import { ApiError, authLost, fetchSync, getToken } from "./api";
 import type { Scene, SimState, StatusRow, Team } from "./types";
 
 /**
@@ -34,6 +34,7 @@ function emit(next: Partial<SyncState>) {
 }
 
 export function syncNow(): Promise<void> {
+  if (!getToken()) return Promise.resolve(); // לא מחובר – אין גישה לנתונים
   if (inflight) {
     again = true;
     return inflight;
@@ -65,8 +66,9 @@ export function syncNow(): Promise<void> {
       for (const t of res.units ?? []) teams.set(t.id, t);
       since = res.serverTime;
       emit({ scenes, statuses, teams, sim: res.sim ?? state.sim, online: true, lastSync: Date.now() });
-    } catch {
-      emit({ online: false });
+    } catch (e) {
+      // 401 מטופל ע"י מנגנון ההתחברות (חזרה למסך הכניסה) – זו לא תקלת רשת
+      if (!(e instanceof ApiError && e.status === 401)) emit({ online: false });
     } finally {
       inflight = null;
       if (again) {
@@ -125,32 +127,75 @@ export function setBuildingsChangedHandler(fn: () => void) {
   onBuildingsChanged = fn;
 }
 
+let pollTimer: number | undefined;
+let es: EventSource | null = null;
+let reconnectTimer: number | undefined;
+const shiftCodeListeners = new Set<() => void>();
+/** האזנה להחלפת קוד משמרת (נשלח למפקדים בלבד). מחזיר פונקציית ביטול */
+export function onShiftCodeChanged(fn: () => void) {
+  shiftCodeListeners.add(fn);
+  return () => void shiftCodeListeners.delete(fn);
+}
+
+function onVisible() {
+  if (document.visibilityState === "visible") void syncNow();
+}
+function onOnline() {
+  void syncNow();
+}
+
+/** מתחיל סנכרון (אחרי כניסה מאושרת). קריאה חוזרת – ללא השפעה */
 export function startSync() {
   if (started) return;
   started = true;
   void syncNow();
-  setInterval(() => void syncNow(), POLL_MS);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void syncNow();
-  });
-  window.addEventListener("online", () => void syncNow());
+  pollTimer = window.setInterval(() => void syncNow(), POLL_MS);
+  document.addEventListener("visibilitychange", onVisible);
+  window.addEventListener("online", onOnline);
 
   let timer: number | undefined;
   const connect = () => {
-    const es = new EventSource("/api/events");
+    const token = getToken();
+    if (!started || !token) return;
+    es = new EventSource(`/api/events?token=${encodeURIComponent(token)}`);
     es.onopen = () => emit({ live: true });
     es.addEventListener("change", () => {
       clearTimeout(timer);
       timer = window.setTimeout(() => void syncNow(), 100);
     });
     es.addEventListener("buildings", () => onBuildingsChanged?.());
+    es.addEventListener("shift-code", () => shiftCodeListeners.forEach((f) => f()));
+    // השרת סגר את החיבור כי קוד המשמרת הוחלף
+    es.addEventListener("auth", () => {
+      es?.close();
+      es = null;
+      authLost("קוד המשמרת הוחלף — נדרשת כניסה מחדש", "code_changed");
+    });
     es.onerror = () => {
       emit({ live: false });
-      // הדפדפן מתחבר מחדש אוטומטית; אם נסגר לגמרי – ננסה שוב
-      if (es.readyState === EventSource.CLOSED) setTimeout(connect, 5000);
+      // הדפדפן מתחבר מחדש אוטומטית; אם נסגר לגמרי (למשל 401) – ננסה שוב, והסנכרון יגלה אם הגישה נפסלה
+      if (es && es.readyState === EventSource.CLOSED) {
+        es = null;
+        reconnectTimer = window.setTimeout(connect, 5000);
+        void syncNow();
+      }
     };
   };
   if ("EventSource" in window) connect();
+}
+
+/** יציאה / ניתוק: עצירת הסנכרון וניקוי כל הנתונים מהזיכרון */
+export function stopSync() {
+  started = false;
+  clearInterval(pollTimer);
+  clearTimeout(reconnectTimer);
+  document.removeEventListener("visibilitychange", onVisible);
+  window.removeEventListener("online", onOnline);
+  es?.close();
+  es = null;
+  since = 0;
+  pending.clear();
+  emit({ scenes: new Map(), statuses: new Map(), teams: new Map(), sim: { active: false, startedAt: null, startedBy: null }, live: false, online: true, lastSync: 0 });
 }
 
 export function useSync(): SyncState {

@@ -8,10 +8,30 @@ export class ApiError extends Error {
   }
 }
 
+/* ---------- אסימון גישה (נשמר ללשונית בלבד, כמו פרטי ההתחברות) ---------- */
+const TOKEN_KEY = "hs.token";
+export const getToken = () => sessionStorage.getItem(TOKEN_KEY);
+export const setToken = (t: string | null) => (t ? sessionStorage.setItem(TOKEN_KEY, t) : sessionStorage.removeItem(TOKEN_KEY));
+
+/** הגישה נפסלה (קוד משמרת הוחלף / פג תוקף) – האפליקציה מחזירה למסך הכניסה */
+let onAuthLost: ((message: string, reason: string) => void) | null = null;
+export function setAuthLostHandler(fn: (message: string, reason: string) => void) {
+  onAuthLost = fn;
+}
+export function authLost(message: string, reason: string) {
+  setToken(null);
+  onAuthLost?.(message, reason);
+}
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const token = getToken();
   const res = await fetch(url, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(init?.headers ?? {}),
+    },
   });
   const text = await res.text();
   let data: any = null;
@@ -20,9 +40,32 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
   } catch {
     data = { error: text };
   }
+  if (res.status === 401 && token && !url.startsWith("/api/auth/")) authLost(data?.error ?? "נדרשת כניסה מחדש", data?.reason ?? "invalid");
   if (!res.ok) throw new ApiError(res.status, data?.error ?? `שגיאה ${res.status}`, data);
   return data as T;
 }
+
+/* ---------- כניסה ובקרת גישה ---------- */
+export interface AuthResult {
+  token: string;
+  role: "commander" | "field";
+  exp: number;
+  defaultPin?: boolean;
+}
+export const loginCommander = (name: string, pin: string) => post<AuthResult>("/api/auth/commander", { name, pin });
+export const loginField = (code: string, name: string) => post<AuthResult>("/api/auth/field", { code, name });
+export const checkAuth = () => req<{ ok: true; role: "commander" | "field" }>("/api/auth/check");
+
+export interface ShiftCodeInfo {
+  code: string;
+  version: number;
+  updatedAt: string;
+  updatedBy: string | null;
+  defaultPin: boolean;
+  disconnected?: number;
+}
+export const fetchShiftCode = () => req<ShiftCodeInfo>("/api/shift-code");
+export const changeShiftCode = (actor: Profile, code: string | null) => post<ShiftCodeInfo>("/api/shift-code", { code, actor });
 const post = <T>(url: string, body: unknown) => req<T>(url, { method: "POST", body: JSON.stringify(body) });
 
 export async function fetchBuildings(): Promise<Building[]> {
@@ -90,7 +133,11 @@ export const endAllShifts = (actor: Profile) =>
 export async function importFile(text: string, opts: { format: string; mode: string; token?: string }) {
   const res = await fetch(`/api/import?format=${opts.format}&mode=${opts.mode}`, {
     method: "POST",
-    headers: { "Content-Type": "text/plain; charset=utf-8", ...(opts.token ? { "x-admin-token": opts.token } : {}) },
+    headers: {
+      "Content-Type": "text/plain; charset=utf-8",
+      ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
+      ...(opts.token ? { "x-admin-token": opts.token } : {}),
+    },
     body: text,
   });
   const data = await res.json().catch(() => ({}));

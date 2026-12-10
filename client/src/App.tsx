@@ -10,13 +10,14 @@ import { SceneEditor, type SceneDraft } from "./SceneEditor";
 import { CommandPanel, forceLabel, unitScene, type C2Tab } from "./CommandPanel";
 import { ListView } from "./ListView";
 import { MobileScanList } from "./MobileScanList";
+import { ShiftCodeBox } from "./ShiftCodeBox";
 import { ImportModal } from "./ImportModal";
 import {
-  ApiError, createScene, endAllShifts, endShift, fetchBuildings, fetchConfig, setAgency, setBuildingStatus, setClearance,
+  ApiError, checkAuth, getToken, loginCommander, loginField, setAuthLostHandler, setToken, createScene, endAllShifts, endShift, fetchBuildings, fetchConfig, setAgency, setBuildingStatus, setClearance,
   setForce, setSimDamage, setSimulation, shiftHeartbeat, startShift, updateScene,
 } from "./api";
 import {
-  applyOptimistic, confirmStatus, revertOptimistic, setBuildingsChangedHandler, startSync, statusKey, syncNow,
+  applyOptimistic, confirmStatus, revertOptimistic, setBuildingsChangedHandler, startSync, statusKey, stopSync, syncNow,
   upsertScene, useSync,
 } from "./store";
 import { addressLabel, fmtTime, nearestAddressed, sectorMembers } from "./geo";
@@ -40,6 +41,12 @@ const loadProfile = (): Profile | null => {
     const p = JSON.parse(sessionStorage.getItem(LS.profile) ?? "null");
     // כניסה דרך /field או /command עם חיבור של תפקיד אחר – מנקים ומתחילים מחדש
     if (route && p?.role !== route) {
+      sessionStorage.removeItem(LS.profile);
+      setToken(null);
+      return null;
+    }
+    // בלי אסימון גישה תקף אין כניסה (גם לחיבורים שנשמרו לפני מנגנון קוד המשמרת)
+    if (!getToken()) {
       sessionStorage.removeItem(LS.profile);
       return null;
     }
@@ -134,16 +141,26 @@ export function App() {
       .catch((e) => setLoadError(e.message ?? "שגיאה בטעינת כתובות"));
   }, []);
 
+  // נתונים נטענים רק אחרי כניסה מאושרת (השרת חוסם הכל בלי אסימון)
+  const loggedIn = !!profile;
   useEffect(() => {
+    if (!loggedIn) {
+      stopSync();
+      setBuildings([]);
+      return;
+    }
     loadBuildings();
     startSync();
     setBuildingsChangedHandler(loadBuildings);
     fetchConfig().then((c) => setImportProtected(c.importProtected)).catch(() => {});
+  }, [loggedIn, loadBuildings]);
+
+  useEffect(() => {
     const mq = window.matchMedia("(min-width: 900px)");
     const onMq = () => setIsWide(mq.matches);
     mq.addEventListener("change", onMq);
     return () => mq.removeEventListener("change", onMq);
-  }, [loadBuildings]);
+  }, []);
 
   useEffect(() => localStorage.setItem(LS.layer, baseLayer), [baseLayer]);
   useEffect(() => localStorage.setItem(LS.labels, labelsOverlay ? "1" : "0"), [labelsOverlay]);
@@ -152,7 +169,10 @@ export function App() {
   /* ---------- משמרת: רישום, דופק, סיום ---------- */
   const saveProfile = useCallback((p: Profile | null) => {
     if (p) sessionStorage.setItem(LS.profile, JSON.stringify(p));
-    else sessionStorage.removeItem(LS.profile);
+    else {
+      sessionStorage.removeItem(LS.profile);
+      setToken(null); // יציאה = ביטול הגישה במכשיר
+    }
     setProfile(p);
   }, []);
 
@@ -170,6 +190,26 @@ export function App() {
     [saveProfile]
   );
 
+  // הגישה נפסלה בשרת (קוד משמרת הוחלף / קוד מאסטר עודכן / פג תוקף) – חזרה לטופס ההזדהות
+  useEffect(() => {
+    setAuthLostHandler((message, reason) => {
+      const wasField = JSON.parse(sessionStorage.getItem(LS.profile) ?? "null")?.role === "field";
+      saveProfile(null);
+      setSelectedId(null);
+      setOpenSceneId(null);
+      setArrivalSheet(false);
+      setMenuOpen(false);
+      setDraft(null);
+      setShiftNotice(reason === "code_changed" ? "🔑 קוד המשמרת הוחלף — נדרשת כניסה מחדש" : `🔒 ${message}`);
+      if (wasField && window.location.pathname !== "/field") window.history.replaceState(null, "", "/field");
+    });
+    return () => setAuthLostHandler(() => {});
+  }, [saveProfile]);
+  // בפתיחה עם חיבור שמור – בדיקה שהגישה עדיין בתוקף (401 מחזיר לטופס)
+  useEffect(() => {
+    if (getToken()) checkAuth().catch(() => {});
+  }, []);
+
   // דופק כל 30 שניות: מעדכן "נראה לאחרונה", ומגלה אם החפ"ק סיים את המשמרת
   useEffect(() => {
     if (profile?.role !== "field") return;
@@ -178,7 +218,7 @@ export function App() {
       try {
         const r = await shiftHeartbeat(profile, profile.shiftId);
         if (!alive) return;
-        if (r.ended) shiftEnded("המשמרת הסתיימה ע\"י החפ\"ק");
+        if (r.ended) shiftEnded("🏁 המשמרת הסתיימה ע\"י החפ\"ק");
         else if (r.unit && r.unit.id !== profile.shiftId) saveProfile({ ...profile, shiftId: r.unit.id });
       } catch {
         /* אין רשת – ננסה שוב בדופק הבא */
@@ -198,7 +238,7 @@ export function App() {
   const myShiftId = profile?.role === "field" ? profile.shiftId : undefined;
   const myShiftEnded = myShiftId ? !!sync.teams.get(myShiftId)?.endedAt : false;
   useEffect(() => {
-    if (myShiftEnded) shiftEnded("המשמרת הסתיימה ע\"י החפ\"ק");
+    if (myShiftEnded) shiftEnded("🏁 המשמרת הסתיימה ע\"י החפ\"ק");
   }, [myShiftEnded, shiftEnded]);
 
   // זירה שנסגרה – חזרה לתצוגת כל העיר
@@ -472,7 +512,7 @@ export function App() {
     try {
       if (profile.shiftId) await endShift(profile, profile.shiftId);
       void syncNow();
-      shiftEnded("המשמרת הסתיימה – תודה! ניתן להירשם מחדש למשמרת הבאה");
+      shiftEnded("🏁 המשמרת הסתיימה – תודה! ניתן להירשם מחדש למשמרת הבאה");
     } catch (e: any) {
       showToast(e?.message ?? "שגיאת תקשורת – נסה שוב", "err");
     }
@@ -505,7 +545,14 @@ export function App() {
         initial={profile}
         forcedRole={routeRole ?? (shiftNotice ? "field" : null)}
         notice={shiftNotice}
-        onSave={(p) => {
+        onSave={async (p, secret) => {
+          try {
+            const r = p.role === "commander" ? await loginCommander(p.name, secret) : await loginField(secret, p.name);
+            setToken(r.token);
+            if (r.defaultPin) setTimeout(() => showToast("⚠️ קוד המאסטר הוא ברירת המחדל (1234) – יש להגדיר COMMANDER_PIN בשרת", "err"), 800);
+          } catch (e: any) {
+            return e instanceof ApiError ? e.message : "אין חיבור לשרת – נסה שוב";
+          }
           saveProfile(p);
           setEditProfile(false);
           setShiftNotice(null);
@@ -516,7 +563,9 @@ export function App() {
               .catch(() => showToast("הרישום למשמרת לא הושלם – ננסה שוב אוטומטית", "err"));
           // הכתובת משקפת את התפקיד – רענון / שמירה למסך הבית יחזירו לאותו פאנל
           const target = p.role === "commander" ? "/command" : "/field";
-          if (window.location.pathname !== target) window.history.replaceState(null, "", target + window.location.search);
+          // הכתובת משקפת את התפקיד; הקוד (?code=) לא נשאר בשורת הכתובת
+          if (window.location.pathname !== target || window.location.search) window.history.replaceState(null, "", target);
+          return null;
         }}
         onCancel={profile && !routeMismatch ? () => setEditProfile(false) : undefined}
       />
@@ -691,6 +740,7 @@ export function App() {
                 <span>🧪</span>
                 <small>{sim.active ? "תרגיל פעיל" : "מצב סימולציה / תרגיל"}</small>
               </button>
+              <ShiftCodeBox profile={profile} compact onToast={showToast} />
               <button
                 className={`units-chip ${teams.length ? "" : "empty"}`}
                 onClick={() => {
@@ -766,6 +816,9 @@ export function App() {
             <div className="menu-user">{isCmd ? "🎖️" : "🚓"} {profileLabel(profile)}{!isCmd && <div className="small">{profile.name}, {profile.partner}</div>}</div>
             <button onClick={() => setEditProfile(true)}>{isCmd ? "🔄 החלפת מפקד / משמרת" : "✏️ עדכון פרטי ציוות"}</button>
             {isCmd && <button onClick={() => startDraft(null, null)}>➕ הוספת זירת נפילה חדשה</button>}
+            {isCmd && (
+              <button onClick={() => (mobile ? setMtab("status") : setC2Tab("units"))}>🔑 קוד משמרת לכוחות</button>
+            )}
             {isCmd && <button onClick={copySummary}>📋 העתק סיכום למפקדים (וואטסאפ)</button>}
             <button onClick={() => setScenesSheet(true)}>💥 רשימת מוקדי נפילה</button>
             {isCmd && <button onClick={() => setImportOpen(true)}>📥 ייבוא / עדכון קובץ כתובות</button>}
@@ -972,6 +1025,8 @@ export function App() {
                 stacked={mobile}
                 intro={
                   mobile ? (
+                    <>
+                    <ShiftCodeBox profile={profile} onToast={showToast} />
                     <div className="m-stats">
                       <div className="stat"><b>{stats.total}</b><small>בגזרה</small></div>
                       <div className="stat s-yellow"><b>{stats.pending}</b><small>ממתינים</small></div>
@@ -979,6 +1034,9 @@ export function App() {
                       <div className="stat s-red"><b>{stats.damage}</b><small>נפילה ודאית</small></div>
                       <div className="stat s-pct"><b>{stats.pct}%</b><small>נסרק</small></div>
                     </div>
+                    </>
+                  ) : c2Tab === "units" ? (
+                    <ShiftCodeBox profile={profile} onToast={showToast} />
                   ) : undefined
                 }
                 ops={ops}
