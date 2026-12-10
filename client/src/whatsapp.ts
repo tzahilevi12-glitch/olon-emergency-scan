@@ -3,6 +3,7 @@ import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT } from "./types";
 import { addressLabel, fmtDateTime, fmtTime, mapsUrl, sortByAddress } from "./geo";
 import { computeStats, streetProgress, type Member } from "./ops";
 import { reporterLine } from "./BuildingSheet";
+import { timesText } from "./timer";
 
 const MAX_PENDING = 40;
 
@@ -15,7 +16,7 @@ export function buildCommanderSummary(opts: {
 }): string {
   const { scenes, membersOf, statusOf } = opts;
   const L: string[] = [];
-  L.push(`🚨 *סיכום אירוע נפילות – חולון*`);
+  L.push(`📋 *דוח התקדמות סריקות – חולון*`);
   L.push(`🕒 נכון ל: ${fmtDateTime(Date.now())} · מפקד: ${opts.commander}`);
   L.push(`💥 מוקדי נפילה פעילים: ${scenes.length}`);
 
@@ -23,7 +24,7 @@ export function buildCommanderSummary(opts: {
   if (hot.length) {
     L.push("");
     L.push(`⚠️ *זירות ללא כוח (${hot.length}):*`);
-    for (const s of hot) L.push(`   🚨 ${s.address ?? s.name} (נפתחה ${fmtTime(s.createdAt)})`);
+    for (const s of hot) L.push(`   🚨 ${s.address ?? s.name} (נפתחה ${fmtTime(s.createdAt)} · ${timesText(s).arrival.replace("⏱️ ", "")})`);
   }
 
   scenes.forEach((s, i) => {
@@ -44,6 +45,9 @@ export function buildCommanderSummary(opts: {
       );
     const called = AGENCIES.filter((a) => s[a.key] !== "NOT_CALLED");
     L.push(`📞 גורמים: ${called.length ? called.map((a) => `${a.label} – ${AGENCY_STATUS[s[a.key]].short}`).join(" | ") : "לא זומנו גורמים"}`);
+    const tt = timesText(s);
+    L.push(tt.arrival);
+    L.push(tt.total);
     L.push(s.clearedAt ? `✅ *${CLEARANCE_TEXT}* (${s.clearedBy}, ${fmtTime(s.clearedAt)})` : `⏳ טרם התקבל אישור חבלן`);
     L.push(`📊 *סריקה: ${stats.scanned} מתוך ${stats.total} מבנים (${stats.pct}%)* · 🔵 ${stats.scanning} בסריקה · 🟡 ${stats.pending} ממתינים`);
     const streets = streetProgress(list, st).filter((r) => r.street !== "מבנים ללא כתובת" || r.stats.total);
@@ -65,6 +69,36 @@ export function buildCommanderSummary(opts: {
       L.push(`📋 *משימות להמשך (${pending.length} ממתינים):*`);
       L.push("   " + compactAddresses(pending.slice(0, MAX_PENDING)) + (pending.length > MAX_PENDING ? ` ועוד ${pending.length - MAX_PENDING}` : ""));
     }
+  });
+  return L.join("\n");
+}
+
+/** סטטוס נפילה לוואטסאפ – הודעה קצרה ומעוצבת: מוקדים, הגעת כוח, גורמים ואישור חבלן */
+export function buildStatusMessage(opts: {
+  scenes: Scene[];
+  membersOf(sceneId: string): Member[];
+  statusOf(sceneId: string, buildingId: string): StatusRow | undefined;
+  commander: string;
+}): string {
+  const L: string[] = [];
+  L.push(`🚨 *סטטוס נפילות – העיר חולון*`);
+  L.push(`🕒 ${fmtDateTime(Date.now())} | חפ"ק: ${opts.commander}`);
+  const hot = opts.scenes.filter((s) => s.forceStatus === "NONE" && !s.clearedAt);
+  L.push(`💥 מוקדים פעילים: *${opts.scenes.length}*${hot.length ? ` | ⚠️ ללא כוח: *${hot.length}*` : ""}`);
+  opts.scenes.forEach((s, i) => {
+    const stats = computeStats(opts.membersOf(s.id), (id) => opts.statusOf(s.id, id));
+    const tt = timesText(s);
+    L.push("");
+    L.push(`${s.clearedAt ? "✅" : s.forceStatus === "NONE" ? "🔴" : "🟠"} *${i + 1}. ${s.address ?? s.name}* (${fmtTime(s.createdAt)})`);
+    L.push(
+      s.forceStatus === "NONE"
+        ? `🚓 ⚠️ *טרם הגיע כוח* – ${tt.arrival.replace("⏱️ ", "")}`
+        : `🚓 ${s.forceStatus === "ARRIVED" ? "במקום" : "בדרך"}: ${[s.forceUnit, s.forceTeam && `ציוות ${s.forceTeam}`].filter(Boolean).join(" · ")}${s.forceArrivedAt ? ` | ${tt.arrival.replace("⏱️ ", "")}` : ""}`
+    );
+    L.push(`💣 ${AGENCIES.map((a) => `${a.label}: ${AGENCY_STATUS[s[a.key]].short}`).join(" | ")}`);
+    L.push(`📊 נסרקו ${stats.scanned}/${stats.total} (${stats.pct}%)${stats.damage ? ` | 🔴 חריגים: ${stats.damage}` : ""}`);
+    L.push(tt.total);
+    L.push(s.clearedAt ? `✅ *${CLEARANCE_TEXT}* (${s.clearedBy} ${fmtTime(s.clearedAt)})` : `⏳ ממתין לאישור חבלן`);
   });
   return L.join("\n");
 }

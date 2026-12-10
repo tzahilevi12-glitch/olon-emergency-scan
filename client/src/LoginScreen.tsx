@@ -1,9 +1,9 @@
 import { useState } from "react";
 import type { Profile } from "./types";
 
-/** מסך כניסה מפוצל: מפקד כוח / כוחות בשטח */
+/** מסך כניסה ראשי – העיר חולון · מערכת שליטה */
 export function LoginScreen({ initial, onSave, onCancel }: { initial?: Profile | null; onSave(p: Profile): void; onCancel?(): void }) {
-  const [role, setRole] = useState<Profile["role"] | null>(initial?.role ?? null);
+  const [role, setRole] = useState<Profile["role"] | null>(null);
   const [cmdName, setCmdName] = useState(initial?.role === "commander" ? initial.name : "");
   const f = initial?.role === "field" ? initial : null;
   const [name, setName] = useState(f?.name ?? "");
@@ -15,52 +15,70 @@ export function LoginScreen({ initial, onSave, onCancel }: { initial?: Profile |
   const cmdOk = cmdName.trim().length > 1;
 
   return (
-    <div className="modal-backdrop login">
-      <div className="modal wide">
-        <div className="modal-logo">🚨</div>
-        <h2>סריקות חירום – חולון</h2>
-        <p className="muted center">ניהול אירועי נפילה וסריקות היקף</p>
+    <div className="landing">
+      <div className="landing-inner">
+        <header className="landing-title">
+          <div className="landing-badge">🚨</div>
+          <h1>העיר חולון</h1>
+          <h2>מערכת שליטה</h2>
+        </header>
 
-        <div className="role-pick">
-          <button className={`role-card ${role === "commander" ? "on" : ""}`} onClick={() => setRole("commander")}>
-            <span>🎖️</span>
-            <b>כניסת מפקד כוח</b>
-            <small>פתיחת זירות, שיגור כוחות, פו"ש</small>
-          </button>
-          <button className={`role-card ${role === "field" ? "on" : ""}`} onClick={() => setRole("field")}>
-            <span>🚓</span>
-            <b>כניסת כוחות בשטח</b>
-            <small>סריקת מבנים ודיווח מהשטח</small>
-          </button>
-        </div>
+        {!role && (
+          <div className="landing-actions">
+            <button className="mega-btn mega-cmd" onClick={() => setRole("commander")}>
+              <span className="mega-ico">🎖️</span>
+              <span className="mega-txt">
+                <b>פאנל חפ"ק מפקד כוח</b>
+                <small>פתיחת זירות · שיגור כוחות · פיקוד ושליטה</small>
+              </span>
+            </button>
+            <button className="mega-btn mega-field" onClick={() => setRole("field")}>
+              <span className="mega-ico">🚓</span>
+              <span className="mega-txt">
+                <b>כוחות בשטח</b>
+                <small>סריקת מבנים · דיווח התייצבות במוקד</small>
+              </span>
+            </button>
+            {onCancel && (
+              <button className="land-link" onClick={onCancel}>
+                ← חזרה למערכת
+              </button>
+            )}
+          </div>
+        )}
 
         {role === "commander" && (
           <form
-            className="login-form"
+            className="land-form"
             onSubmit={(e) => {
               e.preventDefault();
               if (cmdOk) onSave({ role: "commander", name: cmdName.trim() });
             }}
           >
+            <h3>🎖️ כניסת מפקד כוח</h3>
             <label>
               שם מלא של מפקד המשמרת
               <input autoFocus value={cmdName} onChange={(e) => setCmdName(e.target.value)} placeholder='לדוגמה: רס"ר צחי לוי' />
             </label>
-            <button className="btn btn-primary btn-lg" disabled={!cmdOk} type="submit">
-              כניסה כמפקד כוח
+            <button className="mega-submit" disabled={!cmdOk} type="submit">
+              כניסה לחפ"ק
+            </button>
+            <button type="button" className="land-link" onClick={() => setRole(null)}>
+              ← חזרה
             </button>
           </form>
         )}
 
         {role === "field" && (
           <form
-            className="login-form"
+            className="land-form"
             onSubmit={(e) => {
               e.preventDefault();
               if (fieldOk)
                 onSave({ role: "field", name: name.trim(), partner: partner.trim(), team: team.trim(), unit: unit.trim() });
             }}
           >
+            <h3>🚓 ציוות כוחות בשטח</h3>
             <div className="grid2">
               <label>
                 שם מלא *
@@ -79,17 +97,14 @@ export function LoginScreen({ initial, onSave, onCancel }: { initial?: Profile |
                 <input value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="חולון 402" />
               </label>
             </div>
-            <p className="muted small">הפרטים נשמרים בפרופיל הצוות ומוצמדים אוטומטית לכל דיווח סריקה והתייצבות בזירה.</p>
-            <button className="btn btn-primary btn-lg" disabled={!fieldOk} type="submit">
-              כניסה לשטח
+            <p className="land-note">הפרטים יוצמדו אוטומטית לכל דיווח סריקה והתייצבות בזירה.</p>
+            <button className="mega-submit field" disabled={!fieldOk} type="submit">
+              כניסה לממשק סריקה
+            </button>
+            <button type="button" className="land-link" onClick={() => setRole(null)}>
+              ← חזרה
             </button>
           </form>
-        )}
-
-        {onCancel && (
-          <button type="button" className="btn btn-ghost" onClick={onCancel}>
-            ביטול
-          </button>
         )}
       </div>
     </div>

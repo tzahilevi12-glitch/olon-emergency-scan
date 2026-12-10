@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db.js";
+import { invalidateSectorCache } from "./sector.js";
 import { BuildingInput, computeNearLabels } from "./addressParser.js";
 
 /**
@@ -30,6 +31,7 @@ export async function getBuildingsPayload() {
 
 export const invalidateBuildingsCache = () => {
   cache = null;
+  invalidateSectorCache();
 };
 
 /**

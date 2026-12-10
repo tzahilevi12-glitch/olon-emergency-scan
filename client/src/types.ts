@@ -40,6 +40,8 @@ export interface Scene {
   city: AgencyStatus;
   clearedAt: string | null;
   clearedBy: string | null;
+  forceArrivedAt: string | null; // הגעת כוח ראשון
+  completedAt: string | null; // השלמת סריקת הגזרה / אישור חבלן
 }
 
 export interface StatusRow {

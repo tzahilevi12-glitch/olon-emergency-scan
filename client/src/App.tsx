@@ -20,7 +20,9 @@ import {
 } from "./store";
 import { addressLabel, fmtTime, nearestAddressed, sectorMembers } from "./geo";
 import { computeStats, sceneStatus, unionMembers, useOps } from "./ops";
-import { buildCommanderSummary, copyText } from "./whatsapp";
+import { buildCommanderSummary, buildStatusMessage, copyText } from "./whatsapp";
+import { SceneTimer, fmtDur, sceneTimes } from "./timer";
+import { distanceM } from "./geo";
 
 const LS = { profile: "hs.profile", layer: "hs.layer", labels: "hs.labels", scope: "hs.scope" };
 
@@ -51,6 +53,9 @@ export function App() {
   const [draft, setDraft] = useState<SceneDraft | null>(null);
   const [picking, setPicking] = useState(false);
   const [scenesSheet, setScenesSheet] = useState(false);
+  const [arrivalSheet, setArrivalSheet] = useState(false);
+  const [scanMode, setScanMode] = useState(false);
+  const [myPos, setMyPos] = useState<{ lat: number; lng: number } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   const [importProtected, setImportProtected] = useState(false);
@@ -149,6 +154,15 @@ export function App() {
         : 0,
     [draftSector?.lat, draftSector?.lng, draftSector?.radius, draftSector?.streets, buildings]
   );
+
+  // הנפילה הפעילה של הצוות: הגזרה שנבחרה, או המוקד שהצוות משויך אליו, או החדשה ביותר
+  const fieldScene: Scene | null =
+    profile?.role === "field"
+      ? scopeScene ??
+        ops.scenes.find((x) => x.forceUnit === profile.unit && x.forceTeam === profile.team) ??
+        ops.scenes[0] ??
+        null
+      : null;
 
   /* ---------- פעולות ---------- */
   const doSetStatus = useCallback(
@@ -274,8 +288,65 @@ export function App() {
       commander: profile.name,
     });
     const ok = await copyText(text);
-    if (ok) showToast("📋 הסיכום הועתק – הדבק בקבוצת המפקדים", "ok");
+    if (ok) showToast("📋 הדיווח הועתק – הדבק בקבוצת המפקדים", "ok");
     else window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
+  };
+
+  /** סטטוס נפילה בוואטסאפ – פותח את וואטסאפ עם הודעה מעוצבת (וגם מעתיק) */
+  const sendStatus = () => {
+    if (!profile) return;
+    const scenes = scopeScene ? [scopeScene] : ops.scenes;
+    if (!scenes.length) return showToast("אין מוקדי נפילה פעילים", "err");
+    const text = buildStatusMessage({
+      scenes,
+      membersOf: (id) => ops.members.get(id) ?? [],
+      statusOf: (sid, bid) => sceneStatus(sync.statuses, sid, bid),
+      commander: profile.name,
+    });
+    window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
+    void copyText(text).then((ok) => ok && showToast("💬 הסטטוס נפתח בוואטסאפ (והועתק)", "ok"));
+  };
+
+  /** "טיפול באזור נפילה קיים" – דיווח התייצבות */
+  const openArrival = () => {
+    setSelectedId(null);
+    setOpenSceneId(null);
+    setArrivalSheet(true);
+    navigator.geolocation?.getCurrentPosition(
+      (p) => setMyPos({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => {},
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
+    );
+  };
+  const reportArrival = async (sc: Scene) => {
+    if (!profile) return;
+    try {
+      const s = await setForce(profile, sc.id, { action: "arrive" });
+      upsertScene(s);
+      setScope(s.id);
+      setArrivalSheet(false);
+      mapRef.current?.fitScene(s);
+      const t = sceneTimes(s, Date.now());
+      showToast(`📍 התייצבות דווחה ב${s.address ?? s.name} · כוח הגיע תוך ${fmtDur(t.arrivalMs)}`, "ok");
+      void syncNow();
+    } catch (e: any) {
+      showToast(e?.message ?? "שגיאה", "err");
+    }
+  };
+
+  /** כפתור "נסרק" – סימון המבנה הפתוח, או מצב סריקה מהירה בהקשה על המפה */
+  const pressScanned = async () => {
+    if (selected) {
+      if (!(ops.buildingScenes.get(selected.id) ?? []).length) return showToast("המבנה אינו בגזרת סריקה", "err");
+      const ok = await doSetStatus(selected, "CLEAR");
+      if (ok) setSelectedId(null);
+      return;
+    }
+    setScanMode((v) => {
+      showToast(v ? "מצב סריקה מהירה כובה" : "✅ מצב סריקה מהירה: הקש על מבנה בגזרה לסימון \"נסרק\"", "ok");
+      return !v;
+    });
+    if (!isWide) setView("map");
   };
 
   /* ---------- מסך כניסה ---------- */
@@ -297,7 +368,7 @@ export function App() {
   const showPanel = isWide || view === "panel";
   const showMap = isWide || view === "map";
   const hot = ops.hot.filter((s) => !s.clearedAt);
-  const sheetOpen = !!(selected || openScene || draft || scenesSheet);
+  const sheetOpen = !!(selected || openScene || draft || scenesSheet || arrivalSheet);
 
   return (
     <div className={`app ${isWide ? "wide" : ""} role-${profile.role}`}>
@@ -323,22 +394,51 @@ export function App() {
           </div>
         )}
 
-        <div className="scene-bar">
-          <button className="scene-chip" onClick={() => setEditProfile(true)} title="החלפת משתמש">
-            <span className={`conn ${connClass}`} title={connText} />
-            <b>{isCmd ? `🎖️ ${profile.name}` : `🚓 ${profile.unit}`}</b>
-            <small>
-              {isCmd ? "מפקד כוח" : `ציוות ${profile.team}`} · {scopeScene ? scopeScene.address ?? scopeScene.name : `${ops.scenes.length} מוקדים`}
-            </small>
-          </button>
-          <div className="stats">
-            <div className="stat"><b>{stats.total}</b><small>בגזרה</small></div>
-            <div className="stat s-yellow"><b>{stats.pending}</b><small>ממתינים</small></div>
-            <div className="stat s-blue"><b>{stats.scanning}</b><small>בסריקה</small></div>
-            <div className="stat s-green"><b>{stats.clear}</b><small>תקין</small></div>
-            <div className="stat s-red"><b>{stats.damage}</b><small>חריגים</small></div>
-            <div className="stat s-pct"><b>{stats.pct}%</b><small>נסרק</small></div>
+        {isCmd ? (
+          <div className="ops-banner cmd-banner">
+            <div className="ops-id" onClick={() => setEditProfile(true)}>
+              <span className={`conn ${connClass}`} title={connText} />
+              <div>
+                <small>חפ"ק מפקד כוח</small>
+                <b>🎖️ {profile.name}</b>
+              </div>
+            </div>
+            <div className="ops-timers">
+              {ops.scenes.length === 0 && <span className="muted small">אין מוקדי נפילה פעילים</span>}
+              {ops.scenes.map((sc) => (
+                <button key={sc.id} className={`timer-chip ${sc.forceStatus === "NONE" && !sc.clearedAt ? "hot" : ""} ${sc.completedAt ? "done" : ""}`} onClick={() => openFall(sc.id)}>
+                  <b>{sc.address ?? sc.name}</b>
+                  <SceneTimer scene={sc} compact />
+                </button>
+              ))}
+            </div>
           </div>
+        ) : (
+          <div className="ops-banner field-banner">
+            <div className="ops-id" onClick={() => setEditProfile(true)}>
+              <span className={`conn ${connClass}`} title={connText} />
+              <div>
+                <small>ציוות {profile.team} · {profile.name} & {profile.partner}</small>
+                <b>🚓 {profile.unit}</b>
+              </div>
+            </div>
+            {fieldScene ? (
+              <button className={`timer-chip big ${fieldScene.forceStatus === "NONE" && !fieldScene.clearedAt ? "hot" : ""} ${fieldScene.completedAt ? "done" : ""}`} onClick={() => openFall(fieldScene.id)}>
+                <b>💥 {fieldScene.address ?? fieldScene.name}</b>
+                <SceneTimer scene={fieldScene} compact />
+              </button>
+            ) : (
+              <span className="muted small">אין נפילה פעילה</span>
+            )}
+          </div>
+        )}
+        <div className="stats stats-row">
+          <div className="stat"><b>{stats.total}</b><small>בגזרה</small></div>
+          <div className="stat s-yellow"><b>{stats.pending}</b><small>ממתינים</small></div>
+          <div className="stat s-blue"><b>{stats.scanning}</b><small>בסריקה</small></div>
+          <div className="stat s-green"><b>{stats.clear}</b><small>תקין</small></div>
+          <div className="stat s-red"><b>{stats.damage}</b><small>חריגים</small></div>
+          <div className="stat s-pct"><b>{stats.pct}%</b><small>נסרק</small></div>
         </div>
         <div className="progress" title={`${stats.scanned} מתוך ${stats.total}`}>
           <span className="p-green" style={{ width: `${(stats.clear / Math.max(1, stats.total)) * 100}%` }} />
@@ -390,6 +490,10 @@ export function App() {
             pickMode={picking}
             onBuildingClick={(b) => {
               if (picking) return;
+              if (scanMode && profile.role === "field" && ops.sectorIds.has(b.id) && ops.statusById.get(b.id)?.status !== "CLEAR") {
+                void doSetStatus(b, "CLEAR");
+                return;
+              }
               selectBuilding(b);
             }}
             onMapClick={(lat, lng) => {
@@ -436,6 +540,11 @@ export function App() {
             )}
           </div>
           {picking && <div className="hint pick">👆 לחץ על המפה במקום הנפילה</div>}
+          {scanMode && !picking && (
+            <button className="hint scanmode" onClick={() => setScanMode(false)}>
+              ✅ מצב סריקה מהירה – הקש על מבנה לסימון "נסרק" · לחריג/הערה כבה מצב זה ✕
+            </button>
+          )}
           {!picking && !ops.scenes.length && !sheetOpen && (
             <div className="hint">{isCmd ? "אין מוקדי נפילה. ➕ הוספת זירה או לחיצה ארוכה על המפה" : "אין מוקדי נפילה פעילים כרגע"}</div>
           )}
@@ -461,7 +570,6 @@ export function App() {
                   setTimeout(() => mapRef.current?.fitPoints(pts), 50);
                 }}
                 onAddScene={() => startDraft(null, null)}
-                onCopySummary={copySummary}
               />
             ) : (
               <div className="field-panel">
@@ -504,26 +612,35 @@ export function App() {
       </main>
 
       {/* ---------- סרגל פעולות תחתון ---------- */}
-      <nav className="bottombar">
+      <nav className={`bottombar ${isCmd ? "cmd-bar" : "field-bar"}`}>
         {!isWide && (
-          <button className="bb" onClick={() => setView((v) => (v === "map" ? "panel" : "map"))}>
+          <button className="bb bb-toggle" onClick={() => setView((v) => (v === "map" ? "panel" : "map"))}>
             <span>{view === "map" ? (isCmd ? "🎛️" : "📋") : "🛰️"}</span>
-            {view === "map" ? (isCmd ? "פו\"ש" : "משימות") : "מפה"}
+            {view === "map" ? (isCmd ? "חפ\"ק" : "משימות") : "מפה"}
           </button>
         )}
         {isCmd ? (
           <>
-            <button className="bb bb-main" onClick={() => startDraft(null, null)}>
-              <span>➕</span>הוספת זירת נפילה
+            <button className="bb bb-cmd bb-sector" onClick={() => startDraft(null, null)}>
+              <span>🎯</span>הגדר רדיוס / רחובות לסריקה
             </button>
-            <button className="bb bb-wa" disabled={!ops.scenes.length} onClick={copySummary}>
-              <span>📋</span>סיכום למפקדים
+            <button className="bb bb-cmd bb-report" disabled={!ops.scenes.length} onClick={copySummary}>
+              <span>📋</span>העתק דיווח
+            </button>
+            <button className="bb bb-cmd bb-wa" disabled={!ops.scenes.length} onClick={sendStatus}>
+              <span>💬</span>סטטוס נפילה בוואטסאפ
             </button>
           </>
         ) : (
-          <button className={`bb bb-main ${hot.length ? "" : "bb-calm"}`} onClick={() => setScenesSheet(true)}>
-            <span>💥</span>מוקדי נפילה ({ops.scenes.length})
-          </button>
+          <>
+            <button className={`bb bb-huge bb-scanned ${scanMode ? "active" : ""}`} onClick={pressScanned}>
+              <span>✅</span>
+              {selected ? `נסרק – ${addressLabel(selected)}` : scanMode ? "סריקה מהירה פעילה" : "נסרק"}
+            </button>
+            <button className="bb bb-huge bb-arrive" onClick={openArrival}>
+              <span>🚓</span>טיפול באזור נפילה קיים
+            </button>
+          </>
         )}
       </nav>
 
@@ -611,6 +728,52 @@ export function App() {
                 ➕ הוספת זירת נפילה חדשה
               </button>
             )}
+          </div>
+        </div>
+      )}
+      {arrivalSheet && (
+        <div className="sheet" role="dialog">
+          <div className="sheet-handle" onClick={() => setArrivalSheet(false)} />
+          <div className="sheet-head">
+            <div>
+              <h3>🚓 טיפול באזור נפילה קיים</h3>
+              <div className="muted small">בחר את המוקד שאליו הגעתם – שעון ההמתנה לכוח ייעצר וזמן ההגעה יתועד</div>
+            </div>
+            <button className="icon-btn" onClick={() => setArrivalSheet(false)}>✕</button>
+          </div>
+          <div className="sheet-body">
+            {ops.scenes.length === 0 && <p className="muted">אין מוקדי נפילה פעילים כרגע.</p>}
+            {[...ops.scenes]
+              .map((sc) => ({ sc, d: myPos ? distanceM(myPos.lat, myPos.lng, sc.centerLat, sc.centerLng) : null }))
+              .sort((a, b) =>
+                a.d !== null && b.d !== null
+                  ? a.d - b.d
+                  : Number(b.sc.forceStatus === "NONE") - Number(a.sc.forceStatus === "NONE")
+              )
+              .map(({ sc, d }) => {
+                const isHot = sc.forceStatus === "NONE" && !sc.clearedAt;
+                const mine = profile.role === "field" && sc.forceUnit === profile.unit && sc.forceTeam === profile.team && sc.forceStatus === "ARRIVED";
+                return (
+                  <div key={sc.id} className={`fall-row ${isHot ? "hot" : ""} ${sc.clearedAt ? "cleared" : ""}`}>
+                    <div className="fall-row-top">
+                      <b>{sc.clearedAt ? "✅" : isHot ? "🚨" : "💥"} {sc.address ?? sc.name}</b>
+                      <small>{d !== null ? `${d < 1000 ? Math.round(d) + " מ'" : (d / 1000).toFixed(1) + ' ק"מ'} ממך` : fmtTime(sc.createdAt)}</small>
+                    </div>
+                    <SceneTimer scene={sc} compact />
+                    <div className={`fall-force ${isHot ? "hot" : ""}`}>{isHot ? "⚠️ אין כוח במוקד" : `🚓 ${forceLabel(sc)}`}</div>
+                    {mine ? (
+                      <div className="row-btns">
+                        <span className="pill-ok">✓ אתם רשומים במוקד</span>
+                        <button className="btn btn-ghost" onClick={() => { setScope(sc.id); setArrivalSheet(false); mapRef.current?.fitScene(sc); }}>מעבר לגזרה</button>
+                      </div>
+                    ) : (
+                      <button className="btn btn-arrive btn-lg" onClick={() => reportArrival(sc)}>
+                        📍 הגעתי למוקד – התחל טיפול
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
           </div>
         </div>
       )}

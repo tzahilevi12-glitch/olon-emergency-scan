@@ -4,6 +4,7 @@ import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT, STATUS_META } from "./types";
 import { addressLabel, fmtTime, sortByAddress, timeAgo } from "./geo";
 import { computeStats, streetProgress, unionMembers, type Member, type Ops } from "./ops";
 import { reporterLine } from "./BuildingSheet";
+import { SceneTimer } from "./timer";
 
 type Tab = "falls" | "streets" | "damage" | "tasks";
 
@@ -17,7 +18,6 @@ interface Props {
   onFocusBuilding(b: Building): void;
   onFocusPoints(pts: Building[]): void;
   onAddScene(): void;
-  onCopySummary(): void;
 }
 
 export function forceLabel(s: Scene) {
@@ -99,6 +99,7 @@ export function CommandPanel(p: Props) {
                     </b>
                     <small>{fmtTime(s.createdAt)}</small>
                   </div>
+                  <SceneTimer scene={s} compact />
                   <div className={`fall-force ${hot ? "hot" : ""}`}>
                     {hot ? "⚠️ זירה חמה – טרם הגיע כוח!" : `🚓 ${forceLabel(s)}`}
                     {s.forceMembers && !hot ? <small> ({s.forceMembers})</small> : null}
@@ -205,14 +206,6 @@ export function CommandPanel(p: Props) {
         )}
       </div>
 
-      <div className="c2-actions">
-        <button className="btn btn-danger grow" onClick={p.onAddScene}>
-          ➕ הוספת זירת נפילה
-        </button>
-        <button className="btn btn-wa grow" onClick={p.onCopySummary}>
-          📋 העתק סיכום למפקדים
-        </button>
-      </div>
     </div>
   );
 }

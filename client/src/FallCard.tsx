@@ -4,6 +4,7 @@ import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT } from "./types";
 import { fmtTime, navUrl, timeAgo } from "./geo";
 import { fetchSceneLog } from "./api";
 import type { Stats } from "./ops";
+import { SceneTimer } from "./timer";
 
 interface Props {
   scene: Scene;
@@ -72,6 +73,7 @@ export function FallCard(p: Props) {
       </div>
 
       <div className="sheet-body">
+        <SceneTimer scene={s} />
         {/* אישור חבלן */}
         {cleared && (
           <div className="clear-banner">
@@ -109,7 +111,7 @@ export function FallCard(p: Props) {
           <div className="row-btns">
             {profile.role === "field" && !(mine && s.forceStatus === "ARRIVED") && (
               <button className="btn btn-success btn-lg grow" disabled={busy} onClick={() => run(p.onArrive)}>
-                📍 הגעתי למוקד הנפילה
+                📍 טיפול באזור נפילה – הגעתי למוקד
               </button>
             )}
             {isCmd && (

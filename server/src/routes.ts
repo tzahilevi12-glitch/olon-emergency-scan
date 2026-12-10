@@ -5,6 +5,7 @@ import { prisma } from "./db.js";
 import { getBuildingsPayload, importBuildings } from "./buildings.js";
 import { parseAddressFile } from "./addressParser.js";
 import { addSseClient, broadcast, sseClientCount } from "./sync.js";
+import { fmtDuration, recomputeCompletion } from "./sector.js";
 
 export const api = Router();
 
@@ -130,7 +131,13 @@ const sceneSelect = {
   createdBy: true, team: true, createdAt: true, updatedAt: true, closedAt: true,
   forceStatus: true, forceUnit: true, forceTeam: true, forceMembers: true, forceBy: true, forceUpdatedAt: true,
   eod: true, mda: true, fire: true, city: true, clearedAt: true, clearedBy: true,
+  forceArrivedAt: true, completedAt: true,
 } as const;
+
+async function completionCheck(ids: string[]) {
+  for (const l of await recomputeCompletion(ids))
+    await prisma.sceneEvent.create({ data: { sceneId: l.sceneId, kind: "timer", text: l.text, actor: "מערכת" } });
+}
 
 const statusSelect = {
   sceneId: true, buildingId: true, status: true, tags: true, note: true,
@@ -199,7 +206,9 @@ api.patch("/scenes/:id", h(async (req, res) => {
   const radius = data.radius !== undefined ? data.radius : cur.radius;
   const streets = data.streets !== undefined ? data.streets : cur.streets;
   if (!radius && !streets.length) throw new HttpError(400, "יש להגדיר גזרת סריקה: רדיוס, רחובות או שניהם");
-  const scene = await prisma.scene.update({ where: { id }, data, select: sceneSelect });
+  await prisma.scene.update({ where: { id }, data });
+  if (!req.body?.closed) await completionCheck([id]);
+  const scene = await prisma.scene.findUniqueOrThrow({ where: { id }, select: sceneSelect });
   await logScene(id, req.body?.closed ? "close" : "edit", req.body?.closed ? "הזירה נסגרה" : "הגזרה / פרטי הזירה עודכנו", actor);
   broadcast("change", { sceneId: id });
   res.json(scene);
@@ -210,7 +219,9 @@ api.post("/scenes/:id/force", h(async (req, res) => {
   const id = String(req.params.id);
   const action = req.body?.action;
   const actor = requireActor(req.body, action === "arrive" ? undefined : "commander");
-  await getOpenScene(id);
+  const before = await prisma.scene.findUnique({ where: { id }, select: { closedAt: true, createdAt: true, forceArrivedAt: true } });
+  if (!before) throw new HttpError(404, "הזירה לא נמצאה");
+  if (before.closedAt) throw new HttpError(409, "הזירה סגורה");
   let data: any;
   let text: string;
   if (action === "arrive") {
@@ -236,9 +247,15 @@ api.post("/scenes/:id/force", h(async (req, res) => {
     data = { forceStatus: "NONE", forceUnit: null, forceTeam: null, forceMembers: null };
     text = "שיוך הכוח בוטל – הזירה ללא כוח";
   } else throw new HttpError(400, "פעולה לא תקינה");
+  const now = new Date();
+  if (data.forceStatus === "ARRIVED" && !before.forceArrivedAt) {
+    data.forceArrivedAt = now;
+    text += ` · כוח הגיע תוך ${fmtDuration(now.getTime() - before.createdAt.getTime())}`;
+  }
+  if (data.forceStatus === "NONE") data.forceArrivedAt = null;
   const scene = await prisma.scene.update({
     where: { id },
-    data: { ...data, forceBy: actor.label, forceUpdatedAt: new Date() },
+    data: { ...data, forceBy: actor.label, forceUpdatedAt: now },
     select: sceneSelect,
   });
   await logScene(id, "force", text, actor);
@@ -270,11 +287,13 @@ api.post("/scenes/:id/clearance", h(async (req, res) => {
   const scene = await prisma.scene.update({
     where: { id },
     data: cleared ? { clearedAt: new Date(), clearedBy: actor.name } : { clearedAt: null, clearedBy: null },
-    select: sceneSelect,
+    select: { id: true },
   });
+  await completionCheck([id]);
+  const fresh = await prisma.scene.findUniqueOrThrow({ where: { id: scene.id }, select: sceneSelect });
   await logScene(id, "clearance", cleared ? "אישור חבלן: האזור נסרק לאחר נפילה, אין חשש" : "אישור החבלן בוטל", actor);
   broadcast("change", { sceneId: id });
-  res.json(scene);
+  res.json(fresh);
 }));
 
 api.get("/scenes/:id/log", h(async (req, res) => {
@@ -399,6 +418,7 @@ api.post("/buildings/:buildingId/status", h(async (req, res) => {
     await tx.scene.updateMany({ where: { id: { in: ids } }, data: { updatedAt: now } });
     return out;
   });
+  await completionCheck(ids);
   broadcast("change", { buildingId });
   res.json(rows);
 }));

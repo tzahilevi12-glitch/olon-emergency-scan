@@ -57,6 +57,10 @@ model Scene {
   fire  AgencyStatus @default(NOT_CALLED) // כב"ה
   city  AgencyStatus @default(NOT_CALLED) // עירייה
 
+  // זמני תגובה
+  forceArrivedAt DateTime? // הגעת כוח ראשון למוקד
+  completedAt    DateTime? // השלמת סריקת הגזרה (או אישור חבלן)
+
   // אישור חבלן – "האזור נסרק לאחר נפילה, אין חשש"
   clearedAt  DateTime?
   clearedBy  String?
