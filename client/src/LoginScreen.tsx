@@ -77,6 +77,9 @@ export function LoginScreen({
                 ← חזרה למערכת
               </button>
             )}
+            <a className="admin-reset-link" href="/admin-reset">
+              🔐 איפוס סיסמא אדמין
+            </a>
           </div>
         )}
 

@@ -1032,3 +1032,12 @@ html, body { overflow-x: hidden; max-width: 100%; }
 .ar-codes b { font: 800 1.7rem/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 4px; color: #fff; text-align: center; }
 .ar-note { color: #bbf7d0; font-size: 0.85rem; margin: 0; }
 .mega-submit.ar-copy { background: linear-gradient(180deg, #22c55e, #15803d) !important; }
+
+/* כפתור דיסקרטי למנהל מערכת במסך הכניסה */
+.admin-reset-link {
+  align-self: center; margin-top: 10px; padding: 7px 16px; min-height: 36px; display: inline-flex; align-items: center; gap: 6px;
+  font-size: 0.78rem; font-weight: 600; letter-spacing: 0.3px; color: #64748b; text-decoration: none;
+  background: #0b0f19b3; border: 1px solid #334155; border-radius: 999px; backdrop-filter: blur(3px);
+  transition: color 0.15s, border-color 0.15s;
+}
+.admin-reset-link:hover, .admin-reset-link:focus-visible { color: #fca5a5; border-color: #7f1d1d; outline: none; }

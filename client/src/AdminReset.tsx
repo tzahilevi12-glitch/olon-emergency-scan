@@ -166,6 +166,9 @@ export function AdminReset() {
             </button>
           </form>
         )}
+        <a className="admin-reset-link" href="/">
+          ← חזרה למסך הכניסה
+        </a>
       </div>
     </div>
   );
