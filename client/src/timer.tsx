@@ -86,3 +86,14 @@ export function SceneTimer({ scene, compact = false }: { scene: Scene; compact?:
     </div>
   );
 }
+
+/** טיימר מינימלי לבר העליון במובייל: ממתין לכוח (אדום מהבהב) או זמן כולל */
+export function MiniTimer({ scene }: { scene: Scene }) {
+  const n = useNow();
+  const t = sceneTimes(scene, n);
+  return t.waiting ? (
+    <span className="mini-timer mt-wait">🚨 <b>{fmtDur(t.arrivalMs)}</b></span>
+  ) : (
+    <span className={`mini-timer ${t.completed ? "mt-done" : "mt-run"}`}>{t.completed ? "✓" : "⏱️"} <b>{fmtDur(t.totalMs)}</b></span>
+  );
+}

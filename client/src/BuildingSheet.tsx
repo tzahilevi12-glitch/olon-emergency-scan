@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Building, HistoryEvent, Profile, Scene, Status, StatusRow } from "./types";
 import { STATUS_META } from "./types";
-import { addressLabel, distanceM, fmtTime, navUrl, timeAgo } from "./geo";
+import { addressLabel, distanceM, fmtDist, fmtTime, navUrl, timeAgo } from "./geo";
 import { fetchHistory } from "./api";
 
 interface Props {
@@ -12,6 +12,8 @@ interface Props {
   onClose(): void;
   onSetStatus(status: Status | null, extra?: { tags?: string[]; note?: string }): Promise<boolean>;
   onOpenSceneHere?(b: Building): void;
+  myPos?: { lat: number; lng: number } | null; // מיקום המשתמש – להצגת המרחק
+  initialFall?: boolean; // פתיחה ישירה במצב "נפילה ודאית" (מרשימת הסריקה)
 }
 
 export const reporterLine = (s: { unit: string | null; team: string; reporter: string; partner: string | null }) =>
@@ -19,8 +21,8 @@ export const reporterLine = (s: { unit: string | null; team: string; reporter: s
     ? `מפקד ${s.reporter}`
     : `${s.unit ? s.unit + " · " : ""}ציוות ${s.team} · ${s.reporter}${s.partner ? ", " + s.partner : ""}`;
 
-export function BuildingSheet({ building: b, profile, scenes, status, onClose, onSetStatus, onOpenSceneHere }: Props) {
-  const [fallMode, setFallMode] = useState(false);
+export function BuildingSheet({ building: b, profile, scenes, status, onClose, onSetStatus, onOpenSceneHere, myPos, initialFall }: Props) {
+  const [fallMode, setFallMode] = useState(!!initialFall);
   const [note, setNote] = useState("");
   const [history, setHistory] = useState<HistoryEvent[] | null>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -28,12 +30,12 @@ export function BuildingSheet({ building: b, profile, scenes, status, onClose, o
   const sceneIds = scenes.map((s) => s.id);
 
   useEffect(() => {
-    setFallMode(false);
+    setFallMode(!!initialFall);
     setNote("");
     setShowHistory(false);
     setHistory(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [b.id]);
+  }, [b.id, initialFall]);
 
   useEffect(() => {
     if (!showHistory) return;
@@ -63,7 +65,8 @@ export function BuildingSheet({ building: b, profile, scenes, status, onClose, o
       <div className="sheet-handle" onClick={onClose} />
       <div className="sheet-head">
         <div>
-          <h3>{addressLabel(b)}</h3>
+          <h3 className="bs-addr">{addressLabel(b)}</h3>
+          {myPos && <div className="bs-dist">📍 {fmtDist(distanceM(myPos.lat, myPos.lng, b.lat, b.lng))} ממך</div>}
           <div className="muted small">
             {b.name && <span>{b.name} · </span>}
             {b.levels ? <span>{b.levels} קומות · </span> : null}

@@ -130,3 +130,6 @@ export const sortByAddress = (a: Building, b: Building) =>
   (a.street ?? "￿").localeCompare(b.street ?? "￿", "he") ||
   (a.houseNum ?? 1e9) - (b.houseNum ?? 1e9) ||
   (a.houseNumber ?? "").localeCompare(b.houseNumber ?? "", "he");
+
+/** מרחק קריא: "120 מ'" / "1.4 ק"מ" */
+export const fmtDist = (m: number) => (m < 1000 ? `${Math.round(m)} מ'` : `${(m / 1000).toFixed(1)} ק"מ`);

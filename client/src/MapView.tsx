@@ -61,6 +61,12 @@ const esc = (s: string) =>
 export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref) {
   const divRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  /** מפה מוסתרת (גודל 0) – Leaflet מחשב NaN; פעולות מיקוד נדחות עד שהמפה מוצגת */
+  const pendingRef = useRef<(() => void) | null>(null);
+  const isHidden = () => {
+    const el = divRef.current;
+    return !!el && (el.clientWidth === 0 || el.clientHeight === 0);
+  };
   const propsRef = useRef(props);
   propsRef.current = props;
 
@@ -138,7 +144,15 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
       propsRef.current.onLongPress(e.latlng.lat, e.latlng.lng);
     });
     // המפה מוסתרת בתצוגת רשימה – לעדכן גודל כשהיא חוזרת להופיע
-    const ro = new ResizeObserver(() => map.invalidateSize());
+    const ro = new ResizeObserver(() => {
+      map.invalidateSize();
+      // פעולת מיקוד שהתבקשה כשהמפה הייתה מוסתרת (לשונית אחרת במובייל) – מבוצעת עכשיו
+      if (pendingRef.current && !isHidden()) {
+        const fn = pendingRef.current;
+        pendingRef.current = null;
+        setTimeout(fn, 30);
+      }
+    });
     ro.observe(divRef.current);
 
     return () => {
@@ -406,11 +420,14 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
   }, [props.pickMode]);
 
   /* ---------- API חיצוני ---------- */
-  useImperativeHandle(ref, () => ({
+  useImperativeHandle(ref, () => {
+   const h: MapHandle = {
     flyTo(lat, lng, zoom = 19) {
+      if (isHidden()) return void (pendingRef.current = () => h.flyTo(lat, lng, zoom));
       mapRef.current?.flyTo([lat, lng], zoom, { duration: 0.8 });
     },
     fitScene(s) {
+      if (isHidden()) return void (pendingRef.current = () => h.fitScene(s));
       const map = mapRef.current;
       if (!map) return;
       let b = L.latLng(s.centerLat, s.centerLng).toBounds((s.radius ?? 100) * 2.2);
@@ -421,6 +438,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
       map.flyToBounds(b, { duration: 0.8, padding: [20, 20], maxZoom: 18 });
     },
     fitPoints(points) {
+      if (isHidden()) return void (pendingRef.current = () => h.fitPoints(points));
       const map = mapRef.current;
       if (!map || !points.length) return;
       const b = L.latLngBounds(points.map((p) => [p.lat, p.lng] as [number, number]));
@@ -480,7 +498,9 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
         { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 }
       );
     },
-  }));
+   };
+   return h;
+  });
 
   return <div ref={divRef} className="map" />;
 });

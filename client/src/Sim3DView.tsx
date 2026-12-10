@@ -23,6 +23,8 @@ interface Props {
   onBuildingClick(b: Building): void;
   onSceneClick(id: string): void;
   onClose(): void;
+  /** מצב תרגיל פעיל – כותרת והודעת "אין זירת תרגיל" */
+  drillMode?: boolean;
 }
 
 const SAT_URL = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
@@ -659,7 +661,7 @@ export default function Sim3DView(p: Props) {
       <div ref={mapDiv} className="sim3d-map" />
       <canvas ref={canvasRef} className="sim3d-fx" />
       <div className="sim3d-head">
-        <span>🧊 תצוגת תלת-ממד – הדמיית תרגיל</span>
+        <span>🧊 תצוגת תלת-ממד{p.drillMode ? " – הדמיית תרגיל" : ""}</span>
         <button onClick={p.onClose}>✕ חזרה למפה</button>
       </div>
       {focusLabel?.s.isDrill && (
@@ -669,7 +671,7 @@ export default function Sim3DView(p: Props) {
           <small>רדיוס הרס {DAMAGE[focusLabel.s.simDamage ?? "MEDIUM"].zones.join(" / ")} מ' · לחיצה לכרטיס</small>
         </button>
       )}
-      {drills.length === 0 && <div className="sim3d-empty">אין עדיין זירת תרגיל – פתח נפילה כדי לראות הדמיה</div>}
+      {p.drillMode && drills.length === 0 && <div className="sim3d-empty">אין עדיין זירת תרגיל – פתח נפילה כדי לראות הדמיה</div>}
       {fallback && <div className="sim3d-note">אריחי המבנים התלת-ממדיים אינם זמינים – מוצגים מבנים משוערים מנתוני הכתובות</div>}
       {error && <div className="sim3d-empty">{error}</div>}
     </div>

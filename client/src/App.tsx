@@ -9,6 +9,7 @@ import { FallCard } from "./FallCard";
 import { SceneEditor, type SceneDraft } from "./SceneEditor";
 import { CommandPanel, forceLabel, unitScene, type C2Tab } from "./CommandPanel";
 import { ListView } from "./ListView";
+import { MobileScanList } from "./MobileScanList";
 import { ImportModal } from "./ImportModal";
 import {
   ApiError, createScene, endAllShifts, endShift, fetchBuildings, fetchConfig, setAgency, setBuildingStatus, setClearance,
@@ -21,8 +22,10 @@ import {
 import { addressLabel, fmtTime, nearestAddressed, sectorMembers } from "./geo";
 import { computeStats, sceneStatus, unionMembers, useOps } from "./ops";
 import { buildCommanderSummary, buildStatusMessage, copyText } from "./whatsapp";
-import { SceneTimer, fmtDur, sceneTimes } from "./timer";
-import { distanceM } from "./geo";
+import { MiniTimer, SceneTimer, fmtDur, sceneTimes } from "./timer";
+import { distanceM, fmtDist } from "./geo";
+
+type MTab = "map" | "list" | "falls" | "status" | "reports";
 
 const LS = { profile: "hs.profile", layer: "hs.layer", labels: "hs.labels", scope: "hs.scope" };
 
@@ -72,7 +75,10 @@ export function App() {
   const sync = useSync();
   const ops = useOps(buildings, sync.scenes, sync.statuses);
   const [scope, setScope] = useState<string>(() => localStorage.getItem(LS.scope) ?? "all");
-  const [view, setView] = useState<"map" | "panel">("map");
+  // מובייל: לשונית פעילה בסרגל הניווט התחתון
+  const [mtab, setMtab] = useState<MTab>("map");
+  const [sheetFall, setSheetFall] = useState(false); // גיליון מבנה שנפתח ישירות במצב "נפילה ודאית"
+  const [reportKind, setReportKind] = useState<"report" | "status">("report");
   const [baseLayer, setBaseLayer] = useState<BaseLayer>(() => (localStorage.getItem(LS.layer) as BaseLayer) || "sat");
   const [labelsOverlay, setLabelsOverlay] = useState(() => localStorage.getItem(LS.labels) !== "0");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -93,12 +99,30 @@ export function App() {
   const mapRef = useRef<MapHandle>(null);
   const toastTimer = useRef<number>(0);
   const isCmd = profile?.role === "commander";
+  const mobile = !isWide;
+  /** "map" = מפה; "panel" = הלשונית הראשית של הרשימות (שטח: רשימת סריקה, מפקד: סטטוס וכוחות) */
+  const setView = (v: "map" | "panel") => setMtab(v === "map" ? "map" : isCmd ? "status" : "list");
+  const view = mtab === "map" ? "map" : "panel";
 
   const showToast = useCallback((text: string, kind?: "err" | "ok") => {
     setToast({ text, kind });
     clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), 3500);
   }, []);
+
+  /** מיקום המשתמש (למרחק ממבנים ומוקדים) – נשלף לפי צורך, לא במעקב רציף */
+  const refreshPos = useCallback(() => {
+    navigator.geolocation?.getCurrentPosition(
+      (p) => setMyPos({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => {},
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
+    );
+  }, []);
+
+  // מבנה שנפתח בנייד – רענון המיקום להצגת המרחק
+  useEffect(() => {
+    if (selectedId && !window.matchMedia("(min-width: 900px)").matches) refreshPos();
+  }, [selectedId, refreshPos]);
 
   /* ---------- טעינה ---------- */
   const loadBuildings = useCallback(() => {
@@ -380,6 +404,7 @@ export function App() {
   const selectBuilding = (b: Building, fly = false) => {
     if (draft) return;
     setOpenSceneId(null);
+    setSheetFall(false);
     setSelectedId(b.id);
     if (fly) {
       if (!isWide) setView("map");
@@ -433,12 +458,27 @@ export function App() {
   const openArrival = () => {
     setSelectedId(null);
     setOpenSceneId(null);
-    setArrivalSheet(true);
-    navigator.geolocation?.getCurrentPosition(
-      (p) => setMyPos({ lat: p.coords.latitude, lng: p.coords.longitude }),
-      () => {},
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 }
-    );
+    if (mobile) setMtab("falls");
+    else setArrivalSheet(true);
+    refreshPos();
+  };
+
+  /** סיום משמרת ע"י הצוות עצמו */
+  const fieldEndShift = async () => {
+    if (!profile || profile.role !== "field") return;
+    const busy = ops.scenes.some((x) => x.forceUnit === profile.unit && x.forceTeam === profile.team && x.forceStatus !== "NONE");
+    if (!confirm("לסיים את המשמרת? הצוות יוסר מרשימת הכוחות הפעילים בחפ\"ק" + (busy ? ", והזירה שבטיפולכם תחזור להמתין לכוח מחליף." : ".")))
+      return;
+    try {
+      if (profile.shiftId) await endShift(profile, profile.shiftId);
+      void syncNow();
+      shiftEnded("המשמרת הסתיימה – תודה! ניתן להירשם מחדש למשמרת הבאה");
+    } catch (e: any) {
+      showToast(e?.message ?? "שגיאת תקשורת – נסה שוב", "err");
+    }
+  };
+  const commanderExit = () => {
+    if (confirm("לצאת מפאנל החפ\"ק? (ניתן להיכנס מחדש עם שם מפקד)")) saveProfile(null);
   };
   const reportArrival = async (sc: Scene) => {
     if (!profile) return;
@@ -447,6 +487,7 @@ export function App() {
       upsertScene(s);
       setScope(s.id);
       setArrivalSheet(false);
+      if (mobile) setMtab("list");
       mapRef.current?.fitScene(s);
       const t = sceneTimes(s, Date.now());
       showToast(`📍 התייצבות דווחה ב${s.address ?? s.name} · כוח הגיע תוך ${fmtDur(t.arrivalMs)}`, "ok");
@@ -483,38 +524,224 @@ export function App() {
 
   const connClass = !sync.online ? "off" : sync.live ? "live" : "poll";
   const connText = !sync.online ? "אין חיבור" : sync.live ? "מסונכרן בזמן אמת" : "סנכרון כל 3 שניות";
-  const showPanel = isWide || view === "panel";
-  const showMap = isWide || view === "map";
+  const showPanel = isWide || mtab !== "map";
+  const showMap = isWide || mtab === "map";
   const hot = ops.hot.filter((s) => !s.clearedAt);
   const sheetOpen = !!(selected || openScene || draft || scenesSheet || arrivalSheet);
+  const show3d = view3d && !picking;
+  // הזירה שמוצגת בבר העליון במובייל
+  const headScene: Scene | null = isCmd ? scopeScene ?? hot[0] ?? ops.scenes[0] ?? null : fieldScene;
+  const pendingCount = stats.pending;
+
+  /** בחירת היקף: כל העיר / זירה אחת */
+  const scopeChips = (allLabel: string) => (
+    <div className="c2-scope chips scroll pad">
+      <button className={`chip ${!scopeScene ? "on" : ""}`} onClick={() => setScope("all")}>
+        {allLabel}
+      </button>
+      {ops.scenes.map((s) => (
+        <button key={s.id} className={`chip ${scopeScene?.id === s.id ? "on" : ""} ${s.forceStatus === "NONE" && !s.clearedAt ? "chip-hot" : ""}`} onClick={() => setScope(s.id)}>
+          {s.isDrill ? "🧪" : s.clearedAt ? "✅" : s.forceStatus === "NONE" ? "🚨" : "💥"} {s.address ?? s.name}
+        </button>
+      ))}
+    </div>
+  );
+
+  /** כרטיסי מוקדי נפילה עם "הגעתי למוקד" – לשונית במובייל, גיליון במחשב */
+  const fallCards = () => (
+    <>
+      {ops.scenes.length === 0 && <div className="empty-state">אין מוקדי נפילה פעילים כרגע.</div>}
+      {[...ops.scenes]
+        .map((sc) => ({ sc, d: myPos ? distanceM(myPos.lat, myPos.lng, sc.centerLat, sc.centerLng) : null }))
+        .sort((a, b) =>
+          a.d !== null && b.d !== null ? a.d - b.d : Number(b.sc.forceStatus === "NONE") - Number(a.sc.forceStatus === "NONE")
+        )
+        .map(({ sc, d }) => {
+          const isHot = sc.forceStatus === "NONE" && !sc.clearedAt;
+          const mine = profile.role === "field" && sc.forceUnit === profile.unit && sc.forceTeam === profile.team && sc.forceStatus === "ARRIVED";
+          return (
+            <div key={sc.id} className={`fall-row fall-card-m ${isHot ? "hot" : ""} ${sc.clearedAt ? "cleared" : ""}`}>
+              <button className="fcm-head" onClick={() => openFall(sc.id)}>
+                <b>{sc.isDrill ? "🧪" : sc.clearedAt ? "✅" : isHot ? "🚨" : "💥"} {sc.address ?? sc.name}</b>
+                <span className="fcm-dist">{d !== null ? `📍 ${fmtDist(d)} ממך` : fmtTime(sc.createdAt)}</span>
+              </button>
+              <SceneTimer scene={sc} compact />
+              <div className={`fall-force ${isHot ? "hot" : ""}`}>{isHot ? "⚠️ אין כוח במוקד" : sc.clearedAt ? "✅ זוכה ע\"י חבלן" : `🚓 ${forceLabel(sc)}`}</div>
+              {mine ? (
+                <div className="row-btns">
+                  <span className="pill-ok">✓ אתם רשומים במוקד</span>
+                  <button className="btn btn-ghost" onClick={() => { setScope(sc.id); setArrivalSheet(false); setMtab("list"); }}>
+                    📋 לרשימת הסריקה
+                  </button>
+                </div>
+              ) : (
+                <button className="btn btn-arrive btn-lg fcm-arrive" onClick={() => reportArrival(sc)}>
+                  📍 הגעתי למוקד הנפילה
+                </button>
+              )}
+              <button className="fcm-map" onClick={() => { setMtab("map"); setArrivalSheet(false); setTimeout(() => mapRef.current?.fitScene(sc), 60); }}>
+                🗺️ הצג במפה
+              </button>
+            </div>
+          );
+        })}
+    </>
+  );
+
+  const reportScenes = scopeScene ? [scopeScene] : ops.scenes;
+  const reportPreview =
+    mobile && mtab === "reports" && reportScenes.length && profile
+      ? (reportKind === "report" ? buildCommanderSummary : buildStatusMessage)({
+          scenes: reportScenes,
+          membersOf: (id) => ops.members.get(id) ?? [],
+          statusOf: (sid, bid) => sceneStatus(sync.statuses, sid, bid),
+          commander: profile.name,
+        })
+      : "";
+
+  const toggleSim = async () => {
+    const next = !sim.active;
+    if (
+      !confirm(
+        next
+          ? "להפעיל מצב סימולציה / תרגיל?\nכל המסכים (כולל כוחות בשטח) יציגו באנר תרגיל, וכל נפילה חדשה תיפתח כזירת תרגיל עם הדמיית תלת-ממד."
+          : `לסיים את התרגיל?${drillScenes.length ? `\n${drillScenes.length} זירות התרגיל ייסגרו.` : ""}`
+      )
+    )
+      return;
+    try {
+      const r = await setSimulation(profile, next);
+      showToast(next ? "🧪 מצב סימולציה / תרגיל הופעל" : `התרגיל הסתיים${r.closed ? ` · ${r.closed} זירות תרגיל נסגרו` : ""}`, "ok");
+      void syncNow();
+    } catch (e: any) {
+      showToast(e?.message ?? "שגיאה", "err");
+    }
+  };
 
   return (
-    <div className={`app ${isWide ? "wide" : ""} role-${profile.role}`}>
+    <div className={`app ${isWide ? "wide" : "mobile"} role-${profile.role}`}>
       {/* ---------- בר עליון ---------- */}
-      <header className="topbar">
-        {sim.active && (
-          <div className="sim-banner" role="alert">
-            🧪 {SIM_BANNER}
-          </div>
-        )}
-        <div className="topbar-row">
-          <SearchBar buildings={buildings} onSelect={(b) => selectBuilding(b, true)} />
-          <button className="icon-btn menu-btn" onClick={() => setMenuOpen((v) => !v)} aria-label="תפריט">
-            ☰
-          </button>
-        </div>
-
-        {hot.length > 0 && (
-          <div className="hot-strip">
-            <b>🚨 {hot.length === 1 ? "זירה חמה ללא כוח:" : `${hot.length} זירות חמות ללא כוח:`}</b>
-            <div className="hot-list">
-              {hot.map((s) => (
-                <button key={s.id} onClick={() => openFall(s.id)}>
-                  {s.address ?? s.name} · {awaitingReplacement(s) ? "ממתין לכוח מחליף" : fmtTime(s.createdAt)}
+      <header className={`topbar ${mobile ? "m-top" : ""}`}>
+        {mobile ? (
+          <>
+            <div className="m-head">
+              <button className="m-id" onClick={() => setMenuOpen((v) => !v)} aria-label="תפריט">
+                <span className={`conn ${connClass}`} title={connText} />
+                <span className="m-id-tx">
+                  <b>{isCmd ? `🎖️ ${profile.name}` : `🚓 ${profile.unit}`}</b>
+                  <small>{isCmd ? "חפ\"ק מפקד כוח" : `ציוות ${profile.team}`} ▾</small>
+                </span>
+              </button>
+              {headScene ? (
+                <button className={`m-timer ${headScene.forceStatus === "NONE" && !headScene.clearedAt ? "hot" : ""}`} onClick={() => openFall(headScene.id)}>
+                  <span className="m-timer-addr">{headScene.isDrill ? "🧪" : "💥"} {headScene.address ?? headScene.name}</span>
+                  <MiniTimer scene={headScene} />
                 </button>
-              ))}
+              ) : (
+                <span className="m-timer none">אין נפילה פעילה</span>
+              )}
+              <button className="m-exit" onClick={isCmd ? commanderExit : fieldEndShift} title={isCmd ? "יציאה" : "סיום משמרת"}>
+                <span>{isCmd ? "🚪" : "🏁"}</span>
+                <small>{isCmd ? "יציאה" : "סיום"}</small>
+              </button>
             </div>
+            {sim.active && <div className="m-sim" role="alert">🧪 מצב תרגיל פעיל · אינו אירוע אמת</div>}
+          </>
+        ) : (
+          <>
+        {sim.active && (
+            <div className="sim-banner" role="alert">
+              🧪 {SIM_BANNER}
+            </div>
+          )}
+          <div className="topbar-row">
+            <SearchBar buildings={buildings} onSelect={(b) => selectBuilding(b, true)} />
+            <button className="icon-btn menu-btn" onClick={() => setMenuOpen((v) => !v)} aria-label="תפריט">
+              ☰
+            </button>
           </div>
+  
+          {hot.length > 0 && (
+            <div className="hot-strip">
+              <b>🚨 {hot.length === 1 ? "זירה חמה ללא כוח:" : `${hot.length} זירות חמות ללא כוח:`}</b>
+              <div className="hot-list">
+                {hot.map((s) => (
+                  <button key={s.id} onClick={() => openFall(s.id)}>
+                    {s.address ?? s.name} · {awaitingReplacement(s) ? "ממתין לכוח מחליף" : fmtTime(s.createdAt)}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+  
+          {isCmd ? (
+            <div className="ops-banner cmd-banner">
+              <div className="ops-id" onClick={() => setEditProfile(true)}>
+                <span className={`conn ${connClass}`} title={connText} />
+                <div>
+                  <small>חפ"ק מפקד כוח</small>
+                  <b>🎖️ {profile.name}</b>
+                </div>
+              </div>
+              <button
+                className={`sim-toggle ${sim.active ? "on" : ""}`}
+                onClick={toggleSim}
+                title="מצב סימולציה / תרגיל"
+              >
+                <span>🧪</span>
+                <small>{sim.active ? "תרגיל פעיל" : "מצב סימולציה / תרגיל"}</small>
+              </button>
+              <button
+                className={`units-chip ${teams.length ? "" : "empty"}`}
+                onClick={() => {
+                  setC2Tab("units");
+                  if (!isWide) setView("panel");
+                }}
+              >
+                <b>🚓 {teams.length}</b>
+                <small>ניידות בשטח</small>
+              </button>
+              <div className="ops-timers">
+                {ops.scenes.length === 0 && <span className="muted small">אין מוקדי נפילה פעילים</span>}
+                {ops.scenes.map((sc) => (
+                  <button key={sc.id} className={`timer-chip ${sc.forceStatus === "NONE" && !sc.clearedAt ? "hot" : ""} ${sc.completedAt ? "done" : ""}`} onClick={() => openFall(sc.id)}>
+                    <b>{sc.address ?? sc.name}</b>
+                    <SceneTimer scene={sc} compact />
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="ops-banner field-banner">
+              <div className="ops-id" onClick={() => setEditProfile(true)}>
+                <span className={`conn ${connClass}`} title={connText} />
+                <div>
+                  <small>ציוות {profile.team} · {profile.name} & {profile.partner}</small>
+                  <b>🚓 {profile.unit}</b>
+                </div>
+              </div>
+              {fieldScene ? (
+                <button className={`timer-chip big ${fieldScene.forceStatus === "NONE" && !fieldScene.clearedAt ? "hot" : ""} ${fieldScene.completedAt ? "done" : ""}`} onClick={() => openFall(fieldScene.id)}>
+                  <b>💥 {fieldScene.address ?? fieldScene.name}</b>
+                  <SceneTimer scene={fieldScene} compact />
+                </button>
+              ) : (
+                <span className="muted small">אין נפילה פעילה</span>
+              )}
+            </div>
+          )}
+          <div className="stats stats-row">
+            <div className="stat"><b>{stats.total}</b><small>בגזרה</small></div>
+            <div className="stat s-yellow"><b>{stats.pending}</b><small>ממתינים</small></div>
+            <div className="stat s-green"><b>{stats.clear}</b><small>אין נפילה</small></div>
+            <div className="stat s-red"><b>{stats.damage}</b><small>נפילה ודאית</small></div>
+            <div className="stat s-pct"><b>{stats.pct}%</b><small>נסרק</small></div>
+          </div>
+          <div className="progress" title={`${stats.scanned} מתוך ${stats.total}`}>
+            <span className="p-green" style={{ width: `${(stats.clear / Math.max(1, stats.total)) * 100}%` }} />
+            <span className="p-red" style={{ width: `${(stats.damage / Math.max(1, stats.total)) * 100}%` }} />
+          </div>
+          </>
         )}
 
         {fallAlerts.length > 0 && (
@@ -534,91 +761,6 @@ export function App() {
           </div>
         )}
 
-        {isCmd ? (
-          <div className="ops-banner cmd-banner">
-            <div className="ops-id" onClick={() => setEditProfile(true)}>
-              <span className={`conn ${connClass}`} title={connText} />
-              <div>
-                <small>חפ"ק מפקד כוח</small>
-                <b>🎖️ {profile.name}</b>
-              </div>
-            </div>
-            <button
-              className={`sim-toggle ${sim.active ? "on" : ""}`}
-              onClick={async () => {
-                const next = !sim.active;
-                if (
-                  !confirm(
-                    next
-                      ? "להפעיל מצב סימולציה / תרגיל?\nכל המסכים (כולל כוחות בשטח) יציגו באנר תרגיל, וכל נפילה חדשה תיפתח כזירת תרגיל עם הדמיית תלת-ממד."
-                      : `לסיים את התרגיל?${drillScenes.length ? `\n${drillScenes.length} זירות התרגיל ייסגרו.` : ""}`
-                  )
-                )
-                  return;
-                try {
-                  const r = await setSimulation(profile, next);
-                  showToast(next ? "🧪 מצב סימולציה / תרגיל הופעל" : `התרגיל הסתיים${r.closed ? ` · ${r.closed} זירות תרגיל נסגרו` : ""}`, "ok");
-                  void syncNow();
-                } catch (e: any) {
-                  showToast(e?.message ?? "שגיאה", "err");
-                }
-              }}
-              title="מצב סימולציה / תרגיל"
-            >
-              <span>🧪</span>
-              <small>{sim.active ? "תרגיל פעיל" : "מצב סימולציה / תרגיל"}</small>
-            </button>
-            <button
-              className={`units-chip ${teams.length ? "" : "empty"}`}
-              onClick={() => {
-                setC2Tab("units");
-                if (!isWide) setView("panel");
-              }}
-            >
-              <b>🚓 {teams.length}</b>
-              <small>ניידות בשטח</small>
-            </button>
-            <div className="ops-timers">
-              {ops.scenes.length === 0 && <span className="muted small">אין מוקדי נפילה פעילים</span>}
-              {ops.scenes.map((sc) => (
-                <button key={sc.id} className={`timer-chip ${sc.forceStatus === "NONE" && !sc.clearedAt ? "hot" : ""} ${sc.completedAt ? "done" : ""}`} onClick={() => openFall(sc.id)}>
-                  <b>{sc.address ?? sc.name}</b>
-                  <SceneTimer scene={sc} compact />
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className="ops-banner field-banner">
-            <div className="ops-id" onClick={() => setEditProfile(true)}>
-              <span className={`conn ${connClass}`} title={connText} />
-              <div>
-                <small>ציוות {profile.team} · {profile.name} & {profile.partner}</small>
-                <b>🚓 {profile.unit}</b>
-              </div>
-            </div>
-            {fieldScene ? (
-              <button className={`timer-chip big ${fieldScene.forceStatus === "NONE" && !fieldScene.clearedAt ? "hot" : ""} ${fieldScene.completedAt ? "done" : ""}`} onClick={() => openFall(fieldScene.id)}>
-                <b>💥 {fieldScene.address ?? fieldScene.name}</b>
-                <SceneTimer scene={fieldScene} compact />
-              </button>
-            ) : (
-              <span className="muted small">אין נפילה פעילה</span>
-            )}
-          </div>
-        )}
-        <div className="stats stats-row">
-          <div className="stat"><b>{stats.total}</b><small>בגזרה</small></div>
-          <div className="stat s-yellow"><b>{stats.pending}</b><small>ממתינים</small></div>
-          <div className="stat s-green"><b>{stats.clear}</b><small>אין נפילה</small></div>
-          <div className="stat s-red"><b>{stats.damage}</b><small>נפילה ודאית</small></div>
-          <div className="stat s-pct"><b>{stats.pct}%</b><small>נסרק</small></div>
-        </div>
-        <div className="progress" title={`${stats.scanned} מתוך ${stats.total}`}>
-          <span className="p-green" style={{ width: `${(stats.clear / Math.max(1, stats.total)) * 100}%` }} />
-          <span className="p-red" style={{ width: `${(stats.damage / Math.max(1, stats.total)) * 100}%` }} />
-        </div>
-
         {menuOpen && (
           <div className="menu" onClick={() => setMenuOpen(false)}>
             <div className="menu-user">{isCmd ? "🎖️" : "🚓"} {profileLabel(profile)}{!isCmd && <div className="small">{profile.name}, {profile.partner}</div>}</div>
@@ -631,20 +773,7 @@ export function App() {
               {labelsOverlay ? "🏷️ הסתר שמות רחובות מעל התצ\"א" : "🏷️ הצג שמות רחובות מעל התצ\"א"}
             </button>
             {profile.role === "field" ? (
-              <button
-                className="menu-danger"
-                onClick={async () => {
-                  if (!confirm("לסיים את המשמרת? הצוות יוסר מרשימת הכוחות הפעילים בחפ\"ק" + (ops.scenes.some((x) => x.forceUnit === profile.unit && x.forceTeam === profile.team && x.forceStatus !== "NONE") ? ", והזירה שבטיפולכם תחזור להמתין לכוח מחליף." : ".")))
-                    return;
-                  try {
-                    if (profile.shiftId) await endShift(profile, profile.shiftId);
-                    void syncNow();
-                    shiftEnded("המשמרת הסתיימה – תודה! ניתן להירשם מחדש למשמרת הבאה");
-                  } catch (e: any) {
-                    showToast(e?.message ?? "שגיאת תקשורת – נסה שוב", "err");
-                  }
-                }}
-              >
+              <button className="menu-danger" onClick={fieldEndShift}>
                 🏁 סיום משמרת / יציאה
               </button>
             ) : (
@@ -661,7 +790,7 @@ export function App() {
       {!sync.online && <div className="banner warn">⚠️ אין חיבור לשרת – מנסה להתחבר מחדש…</div>}
 
       <main className="main">
-        <div className={"map-wrap" + (view3d && sim.active && !picking ? " is3d" : "")} style={{ display: showMap ? undefined : "none" }}>
+        <div className={"map-wrap" + (show3d ? " is3d" : "")} style={{ display: showMap ? undefined : "none" }}>
           <MapView
             ref={mapRef}
             buildings={buildings}
@@ -698,20 +827,35 @@ export function App() {
             onSceneClick={(id) => openFall(id, false)}
             onGpsError={(m) => showToast(m, "err")}
           />
+          {mobile && (
+            <div className="m-map-top">
+              <SearchBar buildings={buildings} onSelect={(b) => selectBuilding(b, true)} />
+              <div className="m-legend">
+                <span>🟡 ממתין</span>
+                <i>|</i>
+                <span>🟢 נסרק</span>
+                <i>|</i>
+                <span>🔴 נפילה ודאית</span>
+              </div>
+            </div>
+          )}
           <div className="map-fabs">
-            {sim.active && (
-              <button className={`fab fab-3d ${view3d ? "on" : ""}`} onClick={() => setView3d((v) => !v)} title="תצוגת תלת-ממד">
-                🧊<small>{view3d ? "2D" : "3D"}</small>
+            {mobile && isCmd && (
+              <button className={`fab fab-sim ${sim.active ? "on" : ""}`} onClick={toggleSim} title="מצב תרגיל">
+                🧪<small>{sim.active ? "תרגיל פעיל" : "מצב תרגיל"}</small>
               </button>
             )}
+            <button className={`fab fab-3d ${view3d ? "on" : ""}`} onClick={() => setView3d((v) => !v)} title="תצוגת 3D / 2D">
+              🧊<small>{view3d ? "תצוגת 2D" : "תצוגת 3D"}</small>
+            </button>
             <button className="fab" onClick={() => setBaseLayer((l) => (l === "sat" ? "street" : "sat"))} title="החלפת שכבה">
               {baseLayer === "sat" ? "🗺️" : "🛰️"}
               <small>{baseLayer === "sat" ? "מפה" : "תצ\"א"}</small>
             </button>
-            <button className="fab" onClick={() => mapRef.current?.locate()} title="המיקום שלי">
-              📍<small>מיקומי</small>
+            <button className="fab fab-gps" onClick={() => { mapRef.current?.locate(); refreshPos(); }} title="המיקום שלי">
+              📍<small>המיקום שלי</small>
             </button>
-            {ops.scenes.length > 0 && (
+            {ops.scenes.length > 0 && !mobile && (
               <button
                 className="fab"
                 onClick={() =>
@@ -725,7 +869,12 @@ export function App() {
               </button>
             )}
           </div>
-          {view3d && sim.active && !picking && (
+          {mobile && isCmd && !draft && !show3d && (
+            <button className="m-add-fall" onClick={() => startDraft(null, null)}>
+              ➕ הגדרת נפילה וסריקה
+            </button>
+          )}
+          {show3d && (
             <Suspense fallback={<div className="sim3d sim3d-loading">טוען תצוגת תלת-ממד…</div>}>
               <Sim3DView
                 buildings={buildings}
@@ -733,14 +882,15 @@ export function App() {
                 focusSceneId={openSceneId ?? scopeScene?.id ?? null}
                 inSceneIds={ops.sectorIds}
                 statusById={ops.statusById}
-                onBuildingClick={(b) => setSelectedId(b.id)}
+                onBuildingClick={(b) => { setSheetFall(false); setSelectedId(b.id); }}
                 onSceneClick={(id) => openFall(id, false)}
                 onClose={() => setView3d(false)}
+                drillMode={sim.active}
               />
             </Suspense>
           )}
           {picking && <div className="hint pick">👆 לחץ על המפה במקום הנפילה</div>}
-          <div className="map-legend">
+          <div className="map-legend desk-only">
             <span><i className="lg-y" />ממתין לסריקה</span>
             <span><i className="lg-g" />נסרק - אין נפילה</span>
             <span><i className="lg-r" />נפילה ודאית</span>
@@ -751,9 +901,86 @@ export function App() {
         </div>
 
         {showPanel && (
-          <div className="list-wrap">
-            {isCmd ? (
+          <div className={`list-wrap ${mobile ? "m-page" : ""}`}>
+            {mobile && mtab === "falls" ? (
+              <div className="m-falls">
+                <div className="m-page-head">
+                  <h2>💥 מוקדי נפילה פעילים ({ops.scenes.length})</h2>
+                  <small className="muted">בחר את המוקד שאליו הגעתם – שעון ההמתנה לכוח ייעצר וזמן ההגעה יתועד</small>
+                </div>
+                {fallCards()}
+              </div>
+            ) : mobile && mtab === "reports" ? (
+              <div className="m-reports">
+                <div className="m-page-head">
+                  <h2>📤 דיווחים</h2>
+                  <small className="muted">היקף הדיווח:</small>
+                </div>
+                {scopeChips(`🏙️ כל העיר (${ops.scenes.length})`)}
+                <div className="rep-btns">
+                  <button className="rep-btn rep-copy" disabled={!reportScenes.length} onClick={copySummary}>
+                    <span>📋</span>העתק דיווח
+                  </button>
+                  <button className="rep-btn rep-wa" disabled={!reportScenes.length} onClick={sendStatus}>
+                    <span>💬</span>סטטוס נפילה בוואטסאפ
+                  </button>
+                </div>
+                <div className="rep-preview-head">
+                  <b>👁️ תצוגה מקדימה</b>
+                  <div className="seg small-seg">
+                    <button className={reportKind === "report" ? "on" : ""} onClick={() => setReportKind("report")}>העתק דיווח</button>
+                    <button className={reportKind === "status" ? "on" : ""} onClick={() => setReportKind("status")}>סטטוס וואטסאפ</button>
+                  </div>
+                </div>
+                <pre className="rep-preview">{reportPreview || "אין מוקדי נפילה פעילים – אין מה לדווח."}</pre>
+              </div>
+            ) : mobile && !isCmd ? (
+              <div className="m-list">
+                {ops.scenes.length > 1 && scopeChips("כל הגזרות")}
+                {scopeScene && (
+                  <button className="fall-mini" onClick={() => openFall(scopeScene.id)}>
+                    💥 {scopeScene.address ?? scopeScene.name} · {scopeScene.clearedAt ? "✅ זוכה ע\"י חבלן" : forceLabel(scopeScene)} ◀
+                  </button>
+                )}
+                {ops.scenes.length ? (
+                  <MobileScanList
+                    inScene={scopeMembers}
+                    statusOf={statusOfScope}
+                    onClear={(b) => void doSetStatus(b, "CLEAR")}
+                    onFall={(b) => {
+                      setOpenSceneId(null);
+                      setSheetFall(true);
+                      setSelectedId(b.id);
+                      refreshPos();
+                    }}
+                    onOpen={(b) => {
+                      setSheetFall(false);
+                      selectBuilding(b);
+                    }}
+                    onFocus={(b) => {
+                      setSheetFall(false);
+                      setMtab("map");
+                      setTimeout(() => selectBuilding(b, true), 60);
+                    }}
+                  />
+                ) : (
+                  <div className="empty-state">אין גזרות סריקה פעילות כרגע.</div>
+                )}
+              </div>
+            ) : isCmd ? (
               <CommandPanel
+                stacked={mobile}
+                intro={
+                  mobile ? (
+                    <div className="m-stats">
+                      <div className="stat"><b>{stats.total}</b><small>בגזרה</small></div>
+                      <div className="stat s-yellow"><b>{stats.pending}</b><small>ממתינים</small></div>
+                      <div className="stat s-green"><b>{stats.clear}</b><small>אין נפילה</small></div>
+                      <div className="stat s-red"><b>{stats.damage}</b><small>נפילה ודאית</small></div>
+                      <div className="stat s-pct"><b>{stats.pct}%</b><small>נסרק</small></div>
+                    </div>
+                  ) : undefined
+                }
                 ops={ops}
                 scope={scopeScene ? scopeScene.id : "all"}
                 setScope={(s) => {
@@ -836,34 +1063,64 @@ export function App() {
         )}
       </main>
 
-      {/* ---------- סרגל פעולות תחתון ---------- */}
-      <nav className={`bottombar ${isCmd ? "cmd-bar" : "field-bar"}`}>
-        {!isWide && (
-          <button className="bb bb-toggle" onClick={() => setView((v) => (v === "map" ? "panel" : "map"))}>
-            <span>{view === "map" ? (isCmd ? "🎛️" : "📋") : "🛰️"}</span>
-            {view === "map" ? (isCmd ? "חפ\"ק" : "משימות") : "מפה"}
-          </button>
-        )}
-        {isCmd ? (
-          <>
-            <button className="bb bb-cmd bb-sector" onClick={() => startDraft(null, null)}>
-              <span>🎯</span>הגדר רדיוס / רחובות לסריקה
+      {/* ---------- סרגל תחתון: מובייל – 3 לשוניות ניווט; מחשב – פעולות ---------- */}
+      {mobile ? (
+        <nav className="m-tabs" role="tablist">
+          {(isCmd
+            ? [
+                { k: "map" as MTab, ic: "🗺️", label: "מפה וזירות", badge: 0, alert: false },
+                { k: "status" as MTab, ic: "📊", label: "סטטוס וכוחות", badge: hot.length || stats.damage, alert: hot.length > 0 || stats.damage > 0 },
+                { k: "reports" as MTab, ic: "📤", label: "דיווחים", badge: 0, alert: false },
+              ]
+            : [
+                { k: "map" as MTab, ic: "🗺️", label: "מפה", badge: 0, alert: false },
+                { k: "list" as MTab, ic: "📋", label: "רשימת סריקה", badge: pendingCount, alert: false },
+                { k: "falls" as MTab, ic: "💥", label: "מוקדי נפילה", badge: hot.length || ops.scenes.length, alert: hot.length > 0 },
+              ]
+          ).map((t) => (
+            <button
+              key={t.k}
+              role="tab"
+              aria-selected={mtab === t.k}
+              className={`m-tab ${mtab === t.k ? "on" : ""}`}
+              onClick={() => {
+                setMtab(t.k);
+                setSelectedId(null);
+                setMenuOpen(false);
+                if (t.k === "falls") refreshPos();
+              }}
+            >
+              <span className="m-tab-ic">
+                {t.ic}
+                {t.badge > 0 && <i className={`m-badge ${t.alert ? "alert" : ""}`}>{t.badge > 99 ? "99+" : t.badge}</i>}
+              </span>
+              {t.label}
             </button>
-            <button className="bb bb-cmd bb-report" disabled={!ops.scenes.length} onClick={copySummary}>
-              <span>📋</span>העתק דיווח
-            </button>
-            <button className="bb bb-cmd bb-wa" disabled={!ops.scenes.length} onClick={sendStatus}>
-              <span>💬</span>סטטוס נפילה בוואטסאפ
-            </button>
-          </>
-        ) : (
-          <>
-            <button className="bb bb-arrive" onClick={openArrival}>
-              <span>🚓</span>טיפול באזור נפילה קיים
-            </button>
-          </>
-        )}
-      </nav>
+          ))}
+        </nav>
+      ) : (
+        <nav className={`bottombar ${isCmd ? "cmd-bar" : "field-bar"}`}>
+          {isCmd ? (
+            <>
+              <button className="bb bb-cmd bb-sector" onClick={() => startDraft(null, null)}>
+                <span>🎯</span>הגדר רדיוס / רחובות לסריקה
+              </button>
+              <button className="bb bb-cmd bb-report" disabled={!ops.scenes.length} onClick={copySummary}>
+                <span>📋</span>העתק דיווח
+              </button>
+              <button className="bb bb-cmd bb-wa" disabled={!ops.scenes.length} onClick={sendStatus}>
+                <span>💬</span>סטטוס נפילה בוואטסאפ
+              </button>
+            </>
+          ) : (
+            <>
+              <button className="bb bb-arrive" onClick={openArrival}>
+                <span>🚓</span>טיפול באזור נפילה קיים
+              </button>
+            </>
+          )}
+        </nav>
+      )}
 
       {/* ---------- גיליונות ---------- */}
       {selected && !draft && !openScene && (
@@ -872,8 +1129,10 @@ export function App() {
           profile={profile}
           scenes={selectedScenes}
           status={ops.statusById.get(selected.id)}
-          onClose={() => setSelectedId(null)}
+          onClose={() => { setSelectedId(null); setSheetFall(false); }}
           onSetStatus={(s, extra) => doSetStatus(selected, s, extra)}
+          myPos={myPos}
+          initialFall={sheetFall}
           onOpenSceneHere={isCmd ? (b) => startDraft(b.lat, b.lng) : undefined}
         />
       )}
@@ -967,40 +1226,7 @@ export function App() {
             </div>
             <button className="icon-btn" onClick={() => setArrivalSheet(false)}>✕</button>
           </div>
-          <div className="sheet-body">
-            {ops.scenes.length === 0 && <p className="muted">אין מוקדי נפילה פעילים כרגע.</p>}
-            {[...ops.scenes]
-              .map((sc) => ({ sc, d: myPos ? distanceM(myPos.lat, myPos.lng, sc.centerLat, sc.centerLng) : null }))
-              .sort((a, b) =>
-                a.d !== null && b.d !== null
-                  ? a.d - b.d
-                  : Number(b.sc.forceStatus === "NONE") - Number(a.sc.forceStatus === "NONE")
-              )
-              .map(({ sc, d }) => {
-                const isHot = sc.forceStatus === "NONE" && !sc.clearedAt;
-                const mine = profile.role === "field" && sc.forceUnit === profile.unit && sc.forceTeam === profile.team && sc.forceStatus === "ARRIVED";
-                return (
-                  <div key={sc.id} className={`fall-row ${isHot ? "hot" : ""} ${sc.clearedAt ? "cleared" : ""}`}>
-                    <div className="fall-row-top">
-                      <b>{sc.clearedAt ? "✅" : isHot ? "🚨" : "💥"} {sc.address ?? sc.name}</b>
-                      <small>{d !== null ? `${d < 1000 ? Math.round(d) + " מ'" : (d / 1000).toFixed(1) + ' ק"מ'} ממך` : fmtTime(sc.createdAt)}</small>
-                    </div>
-                    <SceneTimer scene={sc} compact />
-                    <div className={`fall-force ${isHot ? "hot" : ""}`}>{isHot ? "⚠️ אין כוח במוקד" : `🚓 ${forceLabel(sc)}`}</div>
-                    {mine ? (
-                      <div className="row-btns">
-                        <span className="pill-ok">✓ אתם רשומים במוקד</span>
-                        <button className="btn btn-ghost" onClick={() => { setScope(sc.id); setArrivalSheet(false); mapRef.current?.fitScene(sc); }}>מעבר לגזרה</button>
-                      </div>
-                    ) : (
-                      <button className="btn btn-arrive btn-lg" onClick={() => reportArrival(sc)}>
-                        📍 הגעתי למוקד – התחל טיפול
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-          </div>
+          <div className="sheet-body">{fallCards()}</div>
         </div>
       )}
       {importOpen && <ImportModal protectedImport={importProtected} onDone={loadBuildings} onClose={() => setImportOpen(false)} />}

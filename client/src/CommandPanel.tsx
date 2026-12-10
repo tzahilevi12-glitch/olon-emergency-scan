@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import type { Building, Scene, StatusRow, Team } from "./types";
 import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT, STATUS_META, hotLabel } from "./types";
 import { addressLabel, fmtTime, sortByAddress, timeAgo } from "./geo";
@@ -24,6 +24,10 @@ interface Props {
   onEndAllShifts(): void;
   tab?: C2Tab;
   onTabChange?(t: C2Tab): void;
+  /** מובייל: כל האזורים ברצף אחד (זירות, רחובות, נפילות ודאיות, כוחות) במקום לשוניות */
+  stacked?: boolean;
+  /** תוכן בראש גוף הפאנל (למשל כרטיסי סיכום במובייל) */
+  intro?: ReactNode;
 }
 
 /** הזירה שהכוח משובץ / מטפל בה כרגע (לפי ניידת + ציוות) */
@@ -62,8 +66,17 @@ export function CommandPanel(p: Props) {
     { k: "tasks", label: "משימות להמשך", badge: pending.length },
   ];
 
+  const show = (k: Tab) => (p.stacked ? k !== "tasks" : tab === k);
+  const SecHead = ({ title, n, alert }: { title: string; n?: number; alert?: boolean }) =>
+    p.stacked ? (
+      <h3 className={`c2-sec-title ${alert ? "alert" : ""}`}>
+        {title}
+        {n !== undefined && <span className={`badge ${alert ? "alert" : ""}`}>{n}</span>}
+      </h3>
+    ) : null;
+
   return (
-    <div className="c2">
+    <div className={`c2 ${p.stacked ? "stacked" : ""}`}>
       <div className="c2-head">
         <div className="c2-scope chips scroll">
           <button className={`chip ${p.scope === "all" ? "on" : ""}`} onClick={() => p.setScope("all")}>
@@ -79,18 +92,21 @@ export function CommandPanel(p: Props) {
             </button>
           ))}
         </div>
-        <div className="c2-tabs">
+        {!p.stacked && <div className="c2-tabs">
           {TABS.map((t) => (
             <button key={t.k} className={`${tab === t.k ? "on" : ""}`} onClick={() => setTab(t.k)}>
               {t.label}
               {t.badge !== undefined && <span className={`badge ${t.alert ? "alert" : ""}`}>{t.badge}</span>}
             </button>
           ))}
-        </div>
+        </div>}
       </div>
 
       <div className="c2-body">
-        {tab === "units" && (
+        {p.intro}
+        {show("units") && (
+          <div className="c2-sec c2-sec-units">
+          <SecHead title="🚓 כוחות פעילים בשטח" n={p.units.length} />
           <div className="units-tab">
             <div className="units-head">
               <h4>🚓 כוחות פעילים בשטח ({p.units.length} ניידות)</h4>
@@ -135,9 +151,12 @@ export function CommandPanel(p: Props) {
               </button>
             )}
           </div>
+          </div>
         )}
 
-        {tab === "falls" && (
+        {show("falls") && (
+          <div className="c2-sec c2-sec-falls">
+          <SecHead title="💥 מוקדי נפילה" n={scopeScenes.length} alert={scopeScenes.some((s) => s.forceStatus === "NONE" && !s.clearedAt)} />
           <>
             {scopeScenes.length === 0 && (
               <div className="empty-state">
@@ -186,9 +205,12 @@ export function CommandPanel(p: Props) {
               );
             })}
           </>
+          </div>
         )}
 
-        {tab === "streets" && (
+        {show("streets") && (
+          <div className="c2-sec c2-sec-streets">
+          <SecHead title="🛣️ התקדמות סריקה לפי רחובות" />
           <ul className="c2-list">
             {streets.length === 0 && <li className="empty-state">אין מבנים בגזרות</li>}
             {streets.map((r) => (
@@ -211,9 +233,12 @@ export function CommandPanel(p: Props) {
               </li>
             ))}
           </ul>
+          </div>
         )}
 
-        {tab === "damage" && (
+        {show("damage") && (
+          <div className="c2-sec c2-sec-damage">
+          <SecHead title="🔴 נפילות ודאיות" n={damage.length} alert={damage.length > 0} />
           <ul className="c2-list">
             {damage.length === 0 && <li className="empty-state">✅ לא דווחה נפילה ודאית במבנים</li>}
             {damage.map(({ b }) => {
@@ -237,9 +262,12 @@ export function CommandPanel(p: Props) {
               );
             })}
           </ul>
+          </div>
         )}
 
-        {tab === "tasks" && (
+        {show("tasks") && (
+          <div className="c2-sec c2-sec-tasks">
+          
           <div>
             <div className="small muted pad">
               {pending.length} מבנים ממתינים לסריקה
@@ -259,6 +287,7 @@ export function CommandPanel(p: Props) {
               </section>
             ))}
             {pending.length === 0 && <div className="empty-state">✅ כל המבנים בגזרות טופלו</div>}
+          </div>
           </div>
         )}
       </div>

@@ -796,3 +796,185 @@ code { background: #1e293b; color: #e2e8f0; }
 
 /* בזמן תצוגת תלת-ממד מסתירים את פקדי Leaflet שמתחת לשכבה */
 .map-wrap.is3d .leaflet-control-container { display: none; }
+
+/* ==========================================================================
+   Mobile-First UX: בר עליון קומפקטי, 3 לשוניות ניווט תחתונות, עמודים נפרדים
+   ========================================================================== */
+html, body { overflow-x: hidden; max-width: 100%; }
+.app.mobile, .app.mobile .main, .app.mobile .list-wrap { max-width: 100vw; overflow-x: hidden; }
+
+/* ---- בר עליון (עד 52px) ---- */
+.app.mobile .topbar.m-top { padding: max(4px, env(safe-area-inset-top)) 6px 0; }
+.m-head { display: flex; align-items: center; gap: 6px; height: 48px; max-height: 52px; padding-bottom: 4px; }
+.m-id {
+  position: relative; display: flex; align-items: center; gap: 6px; flex: 0 1 34%; min-width: 0; height: 44px;
+  background: var(--tac-card, #131c30); border: 1px solid var(--tac-line, #26334f); border-radius: 12px; color: inherit; padding: 0 8px;
+}
+.m-id .conn { position: static; transform: none; flex: none; }
+.m-id-tx { display: flex; flex-direction: column; min-width: 0; text-align: right; line-height: 1.15; }
+.m-id-tx b, .m-id-tx small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.m-id-tx b { font-size: 0.86rem; }
+.m-id-tx small { font-size: 0.66rem; color: var(--muted); }
+.m-timer {
+  flex: 1; min-width: 0; height: 44px; display: flex; flex-direction: column; justify-content: center; align-items: center;
+  border-radius: 12px; border: 1px solid #3b4a6b; background: #0f1a30; color: #fff; padding: 0 6px; line-height: 1.15;
+}
+.m-timer.none { font-size: 0.75rem; color: var(--muted); border-style: dashed; }
+.m-timer.hot { border-color: var(--red); background: #3b0d0d; animation: hotchip 1s infinite; }
+.m-timer-addr { font-size: 0.7rem; color: #cbd5e1; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mini-timer { font-size: 0.95rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mini-timer b { font-family: ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: 0.5px; }
+.mt-wait { color: #fca5a5; animation: blink 1s infinite; }
+.mt-run { color: #fde68a; }
+.mt-done { color: #86efac; }
+.m-exit {
+  flex: none; width: 46px; height: 44px; border-radius: 12px; border: 1px solid #7f1d1d; background: #2a0f12; color: #fecaca;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; gap: 2px;
+}
+.m-exit span { font-size: 17px; }
+.m-exit small { font-size: 0.58rem; font-weight: 700; }
+.m-sim {
+  margin: 0 -6px; padding: 3px 8px; text-align: center; font-size: 0.74rem; font-weight: 800; color: #1a1300;
+  background: linear-gradient(90deg, #f59e0b, #fde047, #f59e0b); animation: simglow 1.4s ease-in-out infinite;
+}
+.app.mobile .fall-alert-strip { padding: 4px 6px; margin: 4px 0 0; }
+.app.mobile .fall-alert-strip > b { font-size: 0.72rem; }
+.app.mobile .fall-alert-strip .hot-list { flex-wrap: nowrap; overflow-x: auto; }
+.app.mobile .fall-alert-strip .fa-item button:first-child { white-space: nowrap; max-width: 78vw; overflow: hidden; text-overflow: ellipsis; }
+.app.mobile .menu { top: 56px; }
+
+/* ---- מפה: חיפוש + מקרא למעלה, כפתורים צפים ---- */
+.m-map-top { position: absolute; top: 8px; left: 8px; right: 8px; z-index: 1100; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
+.m-map-top > * { pointer-events: auto; }
+.m-map-top .search { width: 100%; }
+.m-map-top .search input { height: 44px; box-shadow: 0 3px 12px #0009; }
+.m-legend {
+  display: flex; align-items: center; gap: 6px; padding: 4px 12px; border-radius: 20px; font-size: 0.75rem; font-weight: 700;
+  background: #0b0f19e6; color: #e2e8f0; border: 1px solid #26334f; white-space: nowrap; box-shadow: 0 2px 8px #0008;
+}
+.m-legend i { color: #475569; font-style: normal; }
+.app.mobile .map-legend.desk-only { display: none; }
+.app.mobile .leaflet-control-zoom { display: none; }
+.app.mobile .hint { top: 96px; }
+.app.mobile .map-fabs { right: 8px; bottom: 12px; gap: 8px; z-index: 1050; }
+.app.mobile .fab { width: 60px; height: 56px; }
+.app.mobile .fab small { font-size: 0.6rem; }
+.fab-gps { background: #0ea5e9 !important; color: #fff !important; }
+.fab-sim.on { background: linear-gradient(180deg, #fde047, #f59e0b) !important; color: #1a1300 !important; }
+.m-add-fall {
+  position: absolute; z-index: 1050; left: 10px; right: 80px; bottom: 14px; min-height: 58px; border-radius: 16px; border: 0;
+  background: linear-gradient(180deg, #ef4444, #b91c1c); color: #fff; font-size: 1.08rem; font-weight: 800;
+  box-shadow: 0 6px 18px #000a, 0 0 0 2px #fca5a555 inset;
+}
+.m-add-fall:active { transform: scale(0.98); }
+/* תלת-ממד במובייל: החיפוש והמקרא נשארים למעלה, הכפתור 3D/2D מחליף את כותרת התלת-ממד */
+.app.mobile .sim3d-head { display: none; }
+.app.mobile .sim3d-note { top: 96px; }
+
+/* ---- סרגל ניווט תחתון ---- */
+.m-tabs {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; z-index: 1000;
+  padding: 5px 6px calc(5px + var(--safe-b)); background: #0b0f19f5; border-top: 1px solid #26334f;
+}
+.m-tab {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 58px; min-width: 0;
+  border: 0; border-radius: 14px; background: transparent; color: #94a3b8; font-size: 0.8rem; font-weight: 700;
+}
+.m-tab.on { background: #1d3a6b; color: #fff; box-shadow: inset 0 0 0 1px #38bdf8aa; }
+.m-tab-ic { position: relative; font-size: 22px; line-height: 1; }
+.m-badge {
+  position: absolute; top: -6px; left: -14px; min-width: 20px; height: 18px; padding: 0 5px; border-radius: 9px; font-style: normal;
+  font-size: 0.66rem; font-weight: 800; line-height: 18px; text-align: center; background: #475569; color: #fff;
+}
+.m-badge.alert { background: var(--red); animation: blink 1s infinite; }
+
+/* ---- עמודים ---- */
+.list-wrap.m-page { padding: 0 0 24px; background: var(--tac-bg, #0b0f19); color: var(--tac-text, #e2e8f0); }
+.m-page-head { padding: 12px 12px 6px; }
+.m-page-head h2 { margin: 0 0 2px; font-size: 1.2rem; }
+.m-falls, .m-reports, .m-list { display: flex; flex-direction: column; }
+.m-falls .fall-row { margin: 6px 10px; }
+
+/* כרטיס מוקד נפילה */
+.fall-card-m { display: flex; flex-direction: column; gap: 8px; text-align: right; }
+.fcm-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; background: none; border: 0; padding: 0; color: inherit; text-align: right; }
+.fcm-head b { font-size: 1.15rem; }
+.fcm-dist { flex: none; font-size: 0.85rem; font-weight: 700; color: #7dd3fc; }
+.fcm-arrive { min-height: 62px !important; font-size: 1.15rem !important; }
+.fcm-map { background: none; border: 1px solid #26334f; color: #cbd5e1; border-radius: 12px; min-height: 42px; font-weight: 600; }
+
+/* רשימת סריקה */
+.msl-summary { display: flex; justify-content: space-around; gap: 6px; margin: 8px 10px 0; padding: 8px; border-radius: 12px; background: #131c30; font-size: 0.85rem; }
+.msl-title { margin: 14px 12px 4px; font-size: 1.05rem; }
+.msl-toggle { display: flex; justify-content: space-between; align-items: center; width: calc(100% - 24px); background: #131c30; border: 1px solid #26334f; color: #e2e8f0; border-radius: 12px; padding: 10px 12px; font-weight: 800; }
+.msl-toggle span { font-size: 0.8rem; color: #94a3b8; }
+.msl-street { margin: 6px 10px 10px; }
+.msl-street h4 { margin: 8px 2px 6px; font-size: 0.95rem; color: #fde68a; position: sticky; top: 0; background: var(--tac-bg, #0b0f19); padding: 4px 0; z-index: 1; }
+.msl-street.done h4 { color: #94a3b8; }
+.msl-street h4 small { color: #94a3b8; font-weight: 500; }
+.msl-row { background: #131c30; border: 1px solid #26334f; border-right: 4px solid var(--yellow); border-radius: 12px; padding: 8px; margin-bottom: 8px; }
+.msl-addr { display: flex; flex-direction: column; align-items: flex-start; width: 100%; background: none; border: 0; padding: 2px 2px 8px; color: inherit; text-align: right; }
+.msl-addr b { font-size: 1.12rem; }
+.msl-addr small { font-size: 0.75rem; color: #7dd3fc; }
+.msl-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.msl-btns button { min-height: 52px; border-radius: 12px; border: 0; font-weight: 800; font-size: 0.95rem; color: #fff; padding: 4px; }
+.msl-clear { background: linear-gradient(180deg, #22c55e, #15803d); }
+.msl-fall { background: linear-gradient(180deg, #ef4444, #b91c1c); }
+.msl-btns button:active { transform: scale(0.97); }
+.msl-done { display: flex; align-items: center; gap: 8px; width: 100%; text-align: right; background: #0f1626; border: 1px solid #1f2a44; border-right: 4px solid var(--green); border-radius: 12px; padding: 8px 10px; margin-bottom: 6px; color: inherit; }
+.msl-done.is-fall { border-right-color: var(--red); background: #2a0f12; }
+.msl-done-ic { font-size: 18px; flex: none; }
+.msl-done-tx { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.msl-done-tx small { font-size: 0.72rem; color: #94a3b8; overflow-wrap: anywhere; }
+.msl-done-go { color: #64748b; font-size: 1.3rem; }
+
+/* סטטוס וכוחות (מפקד) */
+.m-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 8px 10px 4px; }
+.m-stats .stat { padding: 8px 2px; }
+.c2.stacked .c2-body { display: flex; flex-direction: column; }
+.c2.stacked .m-stats { order: 0; }
+.c2.stacked .c2-sec-falls { order: 1; }
+.c2.stacked .c2-sec-damage { order: 2; }
+.c2.stacked .c2-sec-streets { order: 3; }
+.c2.stacked .c2-sec-units { order: 4; }
+.c2-sec-title { display: flex; align-items: center; gap: 8px; margin: 16px 12px 6px; font-size: 1.05rem; }
+.c2-sec-title.alert { color: #fca5a5; }
+.c2.stacked .units-head h4 { display: none; }
+.c2.stacked .unit-row { flex-wrap: wrap; }
+.c2.stacked .unit-end { width: 100%; min-height: 48px; }
+
+/* דיווחים (מפקד) */
+.rep-btns { display: grid; gap: 10px; margin: 10px; }
+.rep-btn {
+  display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 78px; border-radius: 18px; border: 0;
+  color: #fff; font-size: 1.25rem; font-weight: 800; box-shadow: 0 6px 16px #0008;
+}
+.rep-btn span { font-size: 28px; }
+.rep-btn:disabled { opacity: 0.4; }
+.rep-btn:active { transform: scale(0.98); }
+.rep-copy { background: linear-gradient(180deg, #3b82f6, #1d4ed8); }
+.rep-wa { background: linear-gradient(180deg, #22c55e, #15803d); }
+.rep-preview-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 12px 0; flex-wrap: wrap; }
+.rep-preview-head .seg { margin: 0; flex: 1; min-width: 200px; background: #131c30; }
+.rep-preview-head .seg button { min-height: 38px; color: #cbd5e1; font-size: 0.82rem; }
+.rep-preview-head .seg button.on { background: #1d3a6b; color: #fff; }
+.rep-preview {
+  margin: 8px 10px; padding: 12px; border-radius: 14px; background: #0f1626; border: 1px solid #26334f; color: #e2e8f0;
+  white-space: pre-wrap; overflow-wrap: anywhere; direction: rtl; text-align: right; font: 0.86rem/1.5 system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+}
+
+/* מגירת מבנה במובייל: כתובת גדולה, מרחק, 2 כפתורי ענק לרוחב המסך */
+.app.mobile .sheet { max-height: 66dvh; }
+.bs-addr { font-size: 1.55rem !important; line-height: 1.2; }
+.bs-dist { font-size: 0.95rem; font-weight: 700; color: #7dd3fc; margin: 2px 0; }
+.app.mobile .two-btns { grid-template-columns: 1fr; gap: 10px; }
+.app.mobile .big-btn { min-height: 64px; flex-direction: row; gap: 10px; font-size: 1.2rem; }
+.app.mobile .big-btn span { font-size: 26px; }
+.app.mobile .cur-status { padding: 8px 10px; }
+.app.mobile .toast { bottom: calc(80px + var(--safe-b)); }
+.m-falls .fall-row { width: auto; }
+/* מובייל: הודעות קופצות למעלה (לא מסתירות כפתורים בתחתית), התראת נפילה בשורה אחת */
+.app.mobile .toast { top: calc(60px + env(safe-area-inset-top, 0px)); bottom: auto; }
+.app.mobile .fall-alert-strip > b { display: none; }
+.app.mobile .fall-alert-strip .fa-item button:first-child { font-size: 0.82rem; padding: 6px 10px; }
+.m-id { flex-basis: 40%; }
