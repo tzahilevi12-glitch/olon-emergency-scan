@@ -1,0 +1,89 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// בניין / נקודת כתובת בחולון
+model Building {
+  id          String   @id // מזהה מקור (למשל way/123 מ-OSM או מזהה מקובץ CSV)
+  street      String?
+  houseNumber String?
+  houseNum    Int?     // החלק המספרי של מספר הבית – למיון וזוגי/אי-זוגי
+  lat         Float
+  lng         Float
+  name        String?
+  levels      Int?
+  nearLabel   String?  // לבניין ללא כתובת: "סמוך ל..." לפי הכתובת הקרובה
+  source      String   @default("osm")
+  updatedAt   DateTime @updatedAt
+
+  statuses BuildingStatus[]
+  events   StatusEvent[]
+
+  @@index([street])
+  @@index([lat, lng])
+}
+
+/// זירת נפילה פעילה
+model Scene {
+  id         String    @id @default(cuid())
+  name       String
+  centerLat  Float
+  centerLng  Float
+  radius     Int       // 100 / 250 / 500
+  createdBy  String
+  team       String
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+  closedAt   DateTime?
+
+  statuses BuildingStatus[]
+  events   StatusEvent[]
+}
+
+enum ScanStatus {
+  SCANNING // בתהליך סריקה
+  CLEAR    // נסרק – ללא חריג
+  DAMAGE   // פגיעה / חריג
+}
+
+/// מצב נוכחי של בניין בזירה (status=null => סטטוס בוטל / לא נסרק)
+model BuildingStatus {
+  id         String      @id @default(cuid())
+  sceneId    String
+  buildingId String
+  status     ScanStatus?
+  tags       String[]
+  note       String?
+  reporter   String
+  team       String
+  updatedAt  DateTime   @default(now())
+
+  scene    Scene    @relation(fields: [sceneId], references: [id], onDelete: Cascade)
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+
+  @@unique([sceneId, buildingId])
+  @@index([sceneId, updatedAt])
+}
+
+/// היסטוריית עדכונים (כולל ביטול סטטוס – status=null)
+model StatusEvent {
+  id         String      @id @default(cuid())
+  sceneId    String
+  buildingId String
+  status     ScanStatus?
+  tags       String[]
+  note       String?
+  reporter   String
+  team       String
+  createdAt  DateTime    @default(now())
+
+  scene    Scene    @relation(fields: [sceneId], references: [id], onDelete: Cascade)
+  building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+
+  @@index([sceneId, buildingId, createdAt])
+}

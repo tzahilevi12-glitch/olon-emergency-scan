@@ -1,0 +1,32 @@
+import express from "express";
+import compression from "compression";
+import path from "node:path";
+import { existsSync } from "node:fs";
+import { api } from "./routes.js";
+import { autoSeedIfEmpty } from "./seedCore.js";
+
+const app = express();
+app.disable("x-powered-by");
+app.set("trust proxy", 1);
+app.use(
+  compression({
+    filter: (req, res) => !req.path.startsWith("/api/events") && compression.filter(req, res),
+  })
+);
+app.use(express.json({ limit: "1mb" }));
+app.use("/api", api);
+
+const clientDir = path.resolve(process.cwd(), "dist");
+if (existsSync(clientDir)) {
+  app.use(express.static(clientDir, { maxAge: "1h", index: false }));
+  app.get(/^(?!\/api\/).*/, (_req, res) => {
+    res.set("Cache-Control", "no-cache");
+    res.sendFile(path.join(clientDir, "index.html"));
+  });
+}
+
+const port = Number(process.env.PORT) || 3001;
+app.listen(port, () => {
+  console.log(`[server] מאזין על פורט ${port}`);
+  autoSeedIfEmpty().catch((e) => console.error("[seed] נכשל:", e));
+});

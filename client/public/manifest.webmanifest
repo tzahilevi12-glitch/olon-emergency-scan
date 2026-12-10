@@ -1,0 +1,11 @@
+{
+  "name": "סריקות חירום – חולון",
+  "short_name": "סריקות חולון",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#111827",
+  "theme_color": "#111827",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

@@ -1,0 +1,153 @@
+import { useSyncExternalStore } from "react";
+import { fetchSync } from "./api";
+import type { Scene, StatusRow } from "./types";
+
+/**
+ * מאגר סנכרון צוותי:
+ *  - Polling כל 3 שניות ל-/api/sync?since=...
+ *  - ערוץ SSE (/api/events) שמקפיץ סנכרון מיידי כשמכשיר אחר מעדכן
+ */
+export interface SyncState {
+  scenes: Map<string, Scene>; // זירות פתוחות
+  statuses: Map<string, StatusRow>; // key = sceneId|buildingId
+  online: boolean;
+  live: boolean; // SSE מחובר
+  lastSync: number;
+}
+
+const POLL_MS = 3000;
+export const statusKey = (sceneId: string, buildingId: string) => `${sceneId}|${buildingId}`;
+
+let state: SyncState = { scenes: new Map(), statuses: new Map(), online: true, live: false, lastSync: 0 };
+const listeners = new Set<() => void>();
+let since = 0;
+let inflight: Promise<void> | null = null;
+let again = false;
+// עדכונים אופטימיים ממתינים – לא לדרוס אותם בתוצאת סנכרון ישנה
+const pending = new Map<string, StatusRow>();
+
+function emit(next: Partial<SyncState>) {
+  state = { ...state, ...next };
+  listeners.forEach((l) => l());
+}
+
+export function syncNow(): Promise<void> {
+  if (inflight) {
+    again = true;
+    return inflight;
+  }
+  inflight = (async () => {
+    try {
+      const res = await fetchSync(since);
+      const scenes = res.full ? new Map<string, Scene>() : new Map(state.scenes);
+      for (const s of res.scenes) {
+        if (s.closedAt) scenes.delete(s.id);
+        else scenes.set(s.id, s);
+      }
+      const statuses = res.full ? new Map<string, StatusRow>() : new Map(state.statuses);
+      for (const r of res.statuses) {
+        const k = statusKey(r.sceneId, r.buildingId);
+        const cur = statuses.get(k);
+        if (cur && !cur.pending && new Date(cur.updatedAt) > new Date(r.updatedAt)) continue;
+        if (r.status === null) statuses.delete(k);
+        else statuses.set(k, r);
+      }
+      for (const [k, p] of pending) {
+        if (p.status === null) statuses.delete(k);
+        else statuses.set(k, p);
+      }
+      // ניקוי סטטוסים של זירות שנסגרו
+      for (const [k, r] of statuses) if (!scenes.has(r.sceneId)) statuses.delete(k);
+      since = res.serverTime;
+      emit({ scenes, statuses, online: true, lastSync: Date.now() });
+    } catch {
+      emit({ online: false });
+    } finally {
+      inflight = null;
+      if (again) {
+        again = false;
+        void syncNow();
+      }
+    }
+  })();
+  return inflight;
+}
+
+export function applyOptimistic(row: StatusRow) {
+  const k = statusKey(row.sceneId, row.buildingId);
+  pending.set(k, { ...row, pending: true });
+  const statuses = new Map(state.statuses);
+  if (row.status === null) statuses.delete(k);
+  else statuses.set(k, { ...row, pending: true });
+  emit({ statuses });
+}
+
+export function confirmStatus(row: StatusRow) {
+  const k = statusKey(row.sceneId, row.buildingId);
+  pending.delete(k);
+  const statuses = new Map(state.statuses);
+  if (row.status === null) statuses.delete(k);
+  else statuses.set(k, row);
+  emit({ statuses });
+}
+
+export function revertOptimistic(sceneId: string, buildingId: string, previous: StatusRow | undefined) {
+  const k = statusKey(sceneId, buildingId);
+  pending.delete(k);
+  const statuses = new Map(state.statuses);
+  if (previous) statuses.set(k, previous);
+  else statuses.delete(k);
+  emit({ statuses });
+  void syncNow();
+}
+
+export function upsertScene(scene: Scene) {
+  const scenes = new Map(state.scenes);
+  if (scene.closedAt) scenes.delete(scene.id);
+  else scenes.set(scene.id, scene);
+  emit({ scenes });
+}
+
+let started = false;
+let onBuildingsChanged: (() => void) | null = null;
+export function setBuildingsChangedHandler(fn: () => void) {
+  onBuildingsChanged = fn;
+}
+
+export function startSync() {
+  if (started) return;
+  started = true;
+  void syncNow();
+  setInterval(() => void syncNow(), POLL_MS);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void syncNow();
+  });
+  window.addEventListener("online", () => void syncNow());
+
+  let timer: number | undefined;
+  const connect = () => {
+    const es = new EventSource("/api/events");
+    es.onopen = () => emit({ live: true });
+    es.addEventListener("change", () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => void syncNow(), 100);
+    });
+    es.addEventListener("buildings", () => onBuildingsChanged?.());
+    es.onerror = () => {
+      emit({ live: false });
+      // הדפדפן מתחבר מחדש אוטומטית; אם נסגר לגמרי – ננסה שוב
+      if (es.readyState === EventSource.CLOSED) setTimeout(connect, 5000);
+    };
+  };
+  if ("EventSource" in window) connect();
+}
+
+export function useSync(): SyncState {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => state
+  );
+}
