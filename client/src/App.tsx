@@ -26,9 +26,20 @@ import { distanceM } from "./geo";
 
 const LS = { profile: "hs.profile", layer: "hs.layer", labels: "hs.labels", scope: "hs.scope" };
 
+/**
+ * ההתחברות נשמרת ב-sessionStorage בלבד (לאותה לשונית): כל פתיחה חדשה של הקישור
+ * מתחילה בטופס הרישום. חיבורים ישנים שנשמרו ב-localStorage נמחקים.
+ */
 const loadProfile = (): Profile | null => {
+  localStorage.removeItem(LS.profile);
+  const route = routeRoleFromPath();
   try {
-    const p = JSON.parse(localStorage.getItem(LS.profile) ?? "null");
+    const p = JSON.parse(sessionStorage.getItem(LS.profile) ?? "null");
+    // כניסה דרך /field או /command עם חיבור של תפקיד אחר – מנקים ומתחילים מחדש
+    if (route && p?.role !== route) {
+      sessionStorage.removeItem(LS.profile);
+      return null;
+    }
     if (p?.role === "commander" && p.name) return p;
     if (p?.role === "field" && p.name && p.partner && p.team && p.unit) return p;
     return null;
@@ -380,7 +391,7 @@ export function App() {
         initial={profile}
         forcedRole={routeRole}
         onSave={(p) => {
-          localStorage.setItem(LS.profile, JSON.stringify(p));
+          sessionStorage.setItem(LS.profile, JSON.stringify(p));
           setProfile(p);
           setEditProfile(false);
           // הכתובת משקפת את התפקיד – רענון / שמירה למסך הבית יחזירו לאותו פאנל
@@ -502,7 +513,7 @@ export function App() {
             </button>
             <button
               onClick={() => {
-                localStorage.removeItem(LS.profile);
+                sessionStorage.removeItem(LS.profile);
                 setProfile(null);
               }}
             >
