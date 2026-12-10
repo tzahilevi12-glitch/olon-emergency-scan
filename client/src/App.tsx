@@ -37,8 +37,17 @@ const loadProfile = (): Profile | null => {
   }
 };
 
+function routeRoleFromPath(): Profile["role"] | null {
+  const p = window.location.pathname.replace(/\/+$/, "").toLowerCase();
+  if (p === "/command") return "commander";
+  if (p === "/field") return "field";
+  return null;
+}
+
 export function App() {
   const [profile, setProfile] = useState<Profile | null>(loadProfile);
+  // נתיב ישיר: /command = פאנל חפ"ק מפקד כוח, /field = כוחות בשטח, / = מסך בחירה
+  const [routeRole] = useState(routeRoleFromPath);
   const [editProfile, setEditProfile] = useState(false);
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -364,16 +373,21 @@ export function App() {
   };
 
   /* ---------- מסך כניסה ---------- */
-  if (!profile || editProfile)
+  const routeMismatch = !!routeRole && profile?.role !== routeRole;
+  if (!profile || editProfile || routeMismatch)
     return (
       <LoginScreen
         initial={profile}
+        forcedRole={routeRole}
         onSave={(p) => {
           localStorage.setItem(LS.profile, JSON.stringify(p));
           setProfile(p);
           setEditProfile(false);
+          // הכתובת משקפת את התפקיד – רענון / שמירה למסך הבית יחזירו לאותו פאנל
+          const target = p.role === "commander" ? "/command" : "/field";
+          if (window.location.pathname !== target) window.history.replaceState(null, "", target + window.location.search);
         }}
-        onCancel={profile ? () => setEditProfile(false) : undefined}
+        onCancel={profile && !routeMismatch ? () => setEditProfile(false) : undefined}
       />
     );
 

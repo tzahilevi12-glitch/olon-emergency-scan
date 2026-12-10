@@ -2,8 +2,11 @@ import { useState } from "react";
 import type { Profile } from "./types";
 
 /** מסך כניסה ראשי – העיר חולון · מערכת שליטה */
-export function LoginScreen({ initial, onSave, onCancel }: { initial?: Profile | null; onSave(p: Profile): void; onCancel?(): void }) {
-  const [role, setRole] = useState<Profile["role"] | null>(null);
+export function LoginScreen({
+  initial, onSave, onCancel, forcedRole,
+}: { initial?: Profile | null; onSave(p: Profile): void; onCancel?(): void; forcedRole?: Profile["role"] | null }) {
+  // forcedRole: כניסה דרך /command או /field – מדלגים על מסך הבחירה
+  const [role, setRole] = useState<Profile["role"] | null>(forcedRole ?? null);
   const [cmdName, setCmdName] = useState(initial?.role === "commander" ? initial.name : "");
   const f = initial?.role === "field" ? initial : null;
   const [name, setName] = useState(f?.name ?? "");
@@ -63,7 +66,7 @@ export function LoginScreen({ initial, onSave, onCancel }: { initial?: Profile |
             <button className="mega-submit" disabled={!cmdOk} type="submit">
               כניסה לחפ"ק
             </button>
-            <button type="button" className="land-link" onClick={() => setRole(null)}>
+            <button type="button" className="land-link" onClick={() => (forcedRole ? (window.location.href = "/") : setRole(null))}>
               ← חזרה
             </button>
           </form>
@@ -101,7 +104,7 @@ export function LoginScreen({ initial, onSave, onCancel }: { initial?: Profile |
             <button className="mega-submit field" disabled={!fieldOk} type="submit">
               כניסה לממשק סריקה
             </button>
-            <button type="button" className="land-link" onClick={() => setRole(null)}>
+            <button type="button" className="land-link" onClick={() => (forcedRole ? (window.location.href = "/") : setRole(null))}>
               ← חזרה
             </button>
           </form>
