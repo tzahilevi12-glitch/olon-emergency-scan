@@ -54,7 +54,9 @@ export function App() {
   const [picking, setPicking] = useState(false);
   const [scenesSheet, setScenesSheet] = useState(false);
   const [arrivalSheet, setArrivalSheet] = useState(false);
-  const [scanMode, setScanMode] = useState(false);
+  const [ackFalls, setAckFalls] = useState<Set<string>>(() => {
+    try { return new Set(JSON.parse(localStorage.getItem("hs.ackFalls") ?? "[]")); } catch { return new Set(); }
+  });
   const [myPos, setMyPos] = useState<{ lat: number; lng: number } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -139,6 +141,34 @@ export function App() {
 
   const byId = useMemo(() => new Map(buildings.map((b) => [b.id, b])), [buildings]);
   const selected = selectedId ? byId.get(selectedId) ?? null : null;
+
+  // "נפילה ודאית" חדשות שהמפקד טרם אישר שראה – קופצות בראש המסך
+  const fallAlerts = useMemo(() => {
+    if (profile?.role !== "commander") return [];
+    const out: { b: Building; st: StatusRow; key: string }[] = [];
+    for (const [id, st] of ops.statusById) {
+      if (st.status !== "DAMAGE") continue;
+      const key = `${id}@${st.updatedAt}`;
+      const b = byId.get(id);
+      if (b && !ackFalls.has(key)) out.push({ b, st, key });
+    }
+    return out.sort((a, c) => c.st.updatedAt.localeCompare(a.st.updatedAt));
+  }, [profile?.role, ops.statusById, byId, ackFalls]);
+  const prevAlertCount = useRef(0);
+  useEffect(() => {
+    if (fallAlerts.length > prevAlertCount.current) {
+      const n = fallAlerts[0];
+      showToast(`🔴 נפילה ודאית: ${addressLabel(n.b)} (${n.st.unit ?? n.st.reporter})`, "err");
+      navigator.vibrate?.([300, 120, 300]);
+    }
+    prevAlertCount.current = fallAlerts.length;
+  }, [fallAlerts, showToast]);
+  const ackFall = (key: string) =>
+    setAckFalls((prev) => {
+      const next = new Set(prev).add(key);
+      localStorage.setItem("hs.ackFalls", JSON.stringify([...next].slice(-300)));
+      return next;
+    });
   const selectedScenes = selected ? (ops.buildingScenes.get(selected.id) ?? []).map((id) => sync.scenes.get(id)!).filter(Boolean) : [];
   const openScene = openSceneId ? sync.scenes.get(openSceneId) ?? null : null;
   const teams = useMemo(() => [...sync.teams.values()].sort((a, b) => b.lastSeenAt.localeCompare(a.lastSeenAt)), [sync.teams]);
@@ -184,10 +214,9 @@ export function App() {
       try {
         const rows = await setBuildingStatus(profile, b.id, { sceneIds, status, tags: extra?.tags, note: extra?.note, force });
         confirmStatus(rows);
-        if (status === "CLEAR") showToast(`🟢 ${addressLabel(b)} – נסרק תקין`, "ok");
-        else if (status === "DAMAGE") showToast(`🔴 חריג נשמר: ${addressLabel(b)}`, "ok");
-        else if (status === "SCANNING") showToast(`🔵 ${addressLabel(b)} – בסריקה`, "ok");
-        else showToast(`↩️ הסטטוס בוטל: ${addressLabel(b)}`);
+        if (status === "CLEAR") showToast(`🟢 ${addressLabel(b)} – נסרק - אין נפילה`, "ok");
+        else if (status === "DAMAGE") showToast(`🔴 נפילה ודאית דווחה לחפ"ק: ${addressLabel(b)}`, "ok");
+        else showToast(`↩️ הסימון אופס: ${addressLabel(b)}`);
         return true;
       } catch (e) {
         revertOptimistic(prev);
@@ -334,21 +363,6 @@ export function App() {
     }
   };
 
-  /** כפתור "נסרק" – סימון המבנה הפתוח, או מצב סריקה מהירה בהקשה על המפה */
-  const pressScanned = async () => {
-    if (selected) {
-      if (!(ops.buildingScenes.get(selected.id) ?? []).length) return showToast("המבנה אינו בגזרת סריקה", "err");
-      const ok = await doSetStatus(selected, "CLEAR");
-      if (ok) setSelectedId(null);
-      return;
-    }
-    setScanMode((v) => {
-      showToast(v ? "מצב סריקה מהירה כובה" : "✅ מצב סריקה מהירה: הקש על מבנה בגזרה לסימון \"נסרק\"", "ok");
-      return !v;
-    });
-    if (!isWide) setView("map");
-  };
-
   /* ---------- מסך כניסה ---------- */
   if (!profile || editProfile)
     return (
@@ -389,6 +403,23 @@ export function App() {
                 <button key={s.id} onClick={() => openFall(s.id)}>
                   {s.address ?? s.name} · {fmtTime(s.createdAt)}
                 </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {fallAlerts.length > 0 && (
+          <div className="fall-alert-strip" role="alert">
+            <b>🔴 נפילה ודאית דווחה מהשטח:</b>
+            <div className="hot-list">
+              {fallAlerts.map(({ b, st, key }) => (
+                <span key={key} className="fa-item">
+                  <button onClick={() => { selectBuilding(b, true); ackFall(key); }}>
+                    {addressLabel(b)} · {st.unit ?? st.reporter} · {fmtTime(st.updatedAt)}
+                    {st.note ? ` · 📝 ${st.note}` : ""}
+                  </button>
+                  <button className="fa-ack" title="ראיתי" onClick={() => ackFall(key)}>✓</button>
+                </span>
               ))}
             </div>
           </div>
@@ -435,15 +466,13 @@ export function App() {
         <div className="stats stats-row">
           <div className="stat"><b>{stats.total}</b><small>בגזרה</small></div>
           <div className="stat s-yellow"><b>{stats.pending}</b><small>ממתינים</small></div>
-          <div className="stat s-blue"><b>{stats.scanning}</b><small>בסריקה</small></div>
-          <div className="stat s-green"><b>{stats.clear}</b><small>תקין</small></div>
-          <div className="stat s-red"><b>{stats.damage}</b><small>חריגים</small></div>
+          <div className="stat s-green"><b>{stats.clear}</b><small>אין נפילה</small></div>
+          <div className="stat s-red"><b>{stats.damage}</b><small>נפילה ודאית</small></div>
           <div className="stat s-pct"><b>{stats.pct}%</b><small>נסרק</small></div>
         </div>
         <div className="progress" title={`${stats.scanned} מתוך ${stats.total}`}>
           <span className="p-green" style={{ width: `${(stats.clear / Math.max(1, stats.total)) * 100}%` }} />
           <span className="p-red" style={{ width: `${(stats.damage / Math.max(1, stats.total)) * 100}%` }} />
-          <span className="p-blue" style={{ width: `${(stats.scanning / Math.max(1, stats.total)) * 100}%` }} />
         </div>
 
         {menuOpen && (
@@ -490,10 +519,6 @@ export function App() {
             pickMode={picking}
             onBuildingClick={(b) => {
               if (picking) return;
-              if (scanMode && profile.role === "field" && ops.sectorIds.has(b.id) && ops.statusById.get(b.id)?.status !== "CLEAR") {
-                void doSetStatus(b, "CLEAR");
-                return;
-              }
               selectBuilding(b);
             }}
             onMapClick={(lat, lng) => {
@@ -540,11 +565,11 @@ export function App() {
             )}
           </div>
           {picking && <div className="hint pick">👆 לחץ על המפה במקום הנפילה</div>}
-          {scanMode && !picking && (
-            <button className="hint scanmode" onClick={() => setScanMode(false)}>
-              ✅ מצב סריקה מהירה – הקש על מבנה לסימון "נסרק" · לחריג/הערה כבה מצב זה ✕
-            </button>
-          )}
+          <div className="map-legend">
+            <span><i className="lg-y" />ממתין לסריקה</span>
+            <span><i className="lg-g" />נסרק - אין נפילה</span>
+            <span><i className="lg-r" />נפילה ודאית</span>
+          </div>
           {!picking && !ops.scenes.length && !sheetOpen && (
             <div className="hint">{isCmd ? "אין מוקדי נפילה. ➕ הוספת זירה או לחיצה ארוכה על המפה" : "אין מוקדי נפילה פעילים כרגע"}</div>
           )}
@@ -633,11 +658,7 @@ export function App() {
           </>
         ) : (
           <>
-            <button className={`bb bb-huge bb-scanned ${scanMode ? "active" : ""}`} onClick={pressScanned}>
-              <span>✅</span>
-              {selected ? `נסרק – ${addressLabel(selected)}` : scanMode ? "סריקה מהירה פעילה" : "נסרק"}
-            </button>
-            <button className="bb bb-huge bb-arrive" onClick={openArrival}>
+            <button className="bb bb-arrive" onClick={openArrival}>
               <span>🚓</span>טיפול באזור נפילה קיים
             </button>
           </>

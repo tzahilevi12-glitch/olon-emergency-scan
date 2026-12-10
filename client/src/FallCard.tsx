@@ -221,7 +221,7 @@ export function FallCard(p: Props) {
               סריקת היקף: {p.stats.scanned}/{p.stats.total} ({p.stats.pct}%)
             </b>
             <div className="small">
-              🟡 {p.stats.pending} ממתינים · 🔵 {p.stats.scanning} בסריקה · 🟢 {p.stats.clear} · 🔴 {p.stats.damage} חריגים
+              🟡 {p.stats.pending} ממתינים · 🟢 {p.stats.clear} נסרק - אין נפילה · 🔴 {p.stats.damage} נפילה ודאית
             </div>
           </div>
           <span>◀</span>

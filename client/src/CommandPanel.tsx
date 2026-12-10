@@ -40,13 +40,12 @@ export function CommandPanel(p: Props) {
     [list, p.statusOf]
   );
   const pending = useMemo(() => list.filter(({ b }) => !p.statusOf(b.id)?.status).sort((a, b) => sortByAddress(a.b, b.b)), [list, p.statusOf]);
-  const scanningCount = useMemo(() => list.filter(({ b }) => p.statusOf(b.id)?.status === "SCANNING").length, [list, p.statusOf]);
   const pendingByStreet = useMemo(() => streetProgress(pending, p.statusOf), [pending, p.statusOf]);
 
   const TABS: { k: Tab; label: string; badge?: number; alert?: boolean }[] = [
     { k: "falls", label: "מוקדי נפילה", badge: scopeScenes.length, alert: scopeScenes.some((s) => s.forceStatus === "NONE") },
     { k: "streets", label: "סטטוס רחובות" },
-    { k: "damage", label: "חריגים", badge: damage.length, alert: damage.length > 0 },
+    { k: "damage", label: "נפילה ודאית", badge: damage.length, alert: damage.length > 0 },
     { k: "tasks", label: "משימות להמשך", badge: pending.length },
   ];
 
@@ -119,10 +118,9 @@ export function CommandPanel(p: Props) {
                   <div className="mini-progress">
                     <span className="p-green" style={{ width: `${(st.clear / Math.max(1, st.total)) * 100}%` }} />
                     <span className="p-red" style={{ width: `${(st.damage / Math.max(1, st.total)) * 100}%` }} />
-                    <span className="p-blue" style={{ width: `${(st.scanning / Math.max(1, st.total)) * 100}%` }} />
                   </div>
                   <small>
-                    נסרקו {st.scanned}/{st.total} ({st.pct}%) · 🔵 {st.scanning} · 🔴 {st.damage} · 🟡 {st.pending}
+                    נסרקו {st.scanned}/{st.total} ({st.pct}%) · 🟢 {st.clear} אין נפילה · 🔴 {st.damage} נפילה ודאית · 🟡 {st.pending} ממתינים
                   </small>
                 </button>
               );
@@ -145,10 +143,9 @@ export function CommandPanel(p: Props) {
                   <div className="mini-progress">
                     <span className="p-green" style={{ width: `${(r.stats.clear / Math.max(1, r.stats.total)) * 100}%` }} />
                     <span className="p-red" style={{ width: `${(r.stats.damage / Math.max(1, r.stats.total)) * 100}%` }} />
-                    <span className="p-blue" style={{ width: `${(r.stats.scanning / Math.max(1, r.stats.total)) * 100}%` }} />
                   </div>
                   <small>
-                    {r.stats.pct}% · 🔵 {r.stats.scanning} · 🔴 {r.stats.damage} · 🟡 {r.stats.pending}
+                    {r.stats.pct}% · 🟢 {r.stats.clear} אין נפילה · 🔴 {r.stats.damage} נפילה ודאית · 🟡 {r.stats.pending} ממתינים
                   </small>
                 </button>
               </li>
@@ -158,7 +155,7 @@ export function CommandPanel(p: Props) {
 
         {tab === "damage" && (
           <ul className="c2-list">
-            {damage.length === 0 && <li className="empty-state">✅ אין חריגים מדווחים</li>}
+            {damage.length === 0 && <li className="empty-state">✅ לא דווחה נפילה ודאית במבנים</li>}
             {damage.map(({ b }) => {
               const st = p.statusOf(b.id)!;
               const scenes = (ops.buildingScenes.get(b.id) ?? []).map((id) => ops.scenes.find((s) => s.id === id)?.address).filter(Boolean);
@@ -185,7 +182,7 @@ export function CommandPanel(p: Props) {
         {tab === "tasks" && (
           <div>
             <div className="small muted pad">
-              {pending.length} מבנים ממתינים לסריקה{scanningCount ? ` · ${scanningCount} נוספים בסריקה כעת (🔵)` : ""}
+              {pending.length} מבנים ממתינים לסריקה
             </div>
             {pendingByStreet.map((g) => (
               <section key={g.street} className="street-group">

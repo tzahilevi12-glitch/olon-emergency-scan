@@ -110,9 +110,10 @@ export const AGENCY_STATUS: Record<AgencyStatus, { label: string; short: string 
 /** מצב בניין בגזרה: NONE = ממתין לסריקה (צהוב) */
 export const STATUS_META: Record<Status | "NONE", { label: string; short: string; emoji: string; color: string }> = {
   NONE: { label: "ממתין לסריקה", short: "ממתין", emoji: "🟡", color: "#facc15" },
-  SCANNING: { label: "בסריקה כעת", short: "בסריקה", emoji: "🔵", color: "#3b82f6" },
-  CLEAR: { label: "נסרק — תקין", short: "נסרק", emoji: "🟢", color: "#22c55e" },
-  DAMAGE: { label: "חריג / נזק", short: "חריג", emoji: "🔴", color: "#ef4444" },
+  // SCANNING נשמר רק לתאימות לנתונים ישנים – אינו מוצע עוד בממשק
+  SCANNING: { label: "בסריקה (ישן)", short: "בסריקה", emoji: "🔵", color: "#3b82f6" },
+  CLEAR: { label: "נסרק - אין נפילה", short: "נסרק - אין נפילה", emoji: "🟢", color: "#22c55e" },
+  DAMAGE: { label: "נפילה ודאית", short: "נפילה ודאית", emoji: "🔴", color: "#ef4444" },
 };
 
 export const CLEARANCE_TEXT = "האזור נסרק לאחר נפילה, אין חשש";

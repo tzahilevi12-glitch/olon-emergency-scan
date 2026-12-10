@@ -49,20 +49,20 @@ export function buildCommanderSummary(opts: {
     L.push(tt.arrival);
     L.push(tt.total);
     L.push(s.clearedAt ? `✅ *${CLEARANCE_TEXT}* (${s.clearedBy}, ${fmtTime(s.clearedAt)})` : `⏳ טרם התקבל אישור חבלן`);
-    L.push(`📊 *סריקה: ${stats.scanned} מתוך ${stats.total} מבנים (${stats.pct}%)* · 🔵 ${stats.scanning} בסריקה · 🟡 ${stats.pending} ממתינים`);
+    L.push(`📊 *סריקה: ${stats.scanned} מתוך ${stats.total} מבנים (${stats.pct}%)* · 🟢 ${stats.clear} נסרק - אין נפילה · 🔴 ${stats.damage} נפילה ודאית · 🟡 ${stats.pending} ממתינים`);
     const streets = streetProgress(list, st).filter((r) => r.street !== "מבנים ללא כתובת" || r.stats.total);
     if (streets.length) L.push(`🛣️ רחובות: ${streets.map((r) => `${r.street} ${r.stats.scanned}/${r.stats.total}`).join(" · ")}`);
 
     const damaged = list.filter(({ b }) => st(b.id)?.status === "DAMAGE").sort((a, b) => sortByAddress(a.b, b.b));
     if (damaged.length) {
-      L.push(`🔴 *חריגים (${damaged.length}):*`);
+      L.push(`🔴 *נפילה ודאית (${damaged.length}):*`);
       damaged.forEach(({ b }, j) => {
         const r = st(b.id)!;
         L.push(`   ${j + 1}. *${addressLabel(b)}*${r.tags.length ? ` – ${r.tags.join(", ")}` : ""}`);
         if (r.note) L.push(`      📝 ${r.note}`);
         L.push(`      👤 ${reporterLine(r)} · ${fmtTime(r.updatedAt)}`);
       });
-    } else L.push(`✅ אין חריגים מדווחים`);
+    } else L.push(`✅ לא דווחה נפילה ודאית במבנים`);
 
     const pending = list.filter(({ b }) => !st(b.id)?.status).map((m) => m.b).sort(sortByAddress);
     if (pending.length) {
@@ -96,7 +96,7 @@ export function buildStatusMessage(opts: {
         : `🚓 ${s.forceStatus === "ARRIVED" ? "במקום" : "בדרך"}: ${[s.forceUnit, s.forceTeam && `ציוות ${s.forceTeam}`].filter(Boolean).join(" · ")}${s.forceArrivedAt ? ` | ${tt.arrival.replace("⏱️ ", "")}` : ""}`
     );
     L.push(`💣 ${AGENCIES.map((a) => `${a.label}: ${AGENCY_STATUS[s[a.key]].short}`).join(" | ")}`);
-    L.push(`📊 נסרקו ${stats.scanned}/${stats.total} (${stats.pct}%)${stats.damage ? ` | 🔴 חריגים: ${stats.damage}` : ""}`);
+    L.push(`📊 נסרקו ${stats.scanned}/${stats.total} (${stats.pct}%)${stats.damage ? ` | 🔴 נפילה ודאית: ${stats.damage}` : ""}`);
     L.push(tt.total);
     L.push(s.clearedAt ? `✅ *${CLEARANCE_TEXT}* (${s.clearedBy} ${fmtTime(s.clearedAt)})` : `⏳ ממתין לאישור חבלן`);
   });

@@ -30,7 +30,7 @@ export function ListView({ inScene, statusOf, onOpen, onQuick, onShowOnMap }: Pr
       inScene.filter(({ b }) => {
         const s = statusOf(b.id)?.status ?? null;
         if (filter === "ALL") return true;
-        if (filter === "NONE") return !s;
+        if (filter === "NONE") return !s || s === "SCANNING";
         return s === filter;
       }),
     [inScene, statusOf, filter]
@@ -62,7 +62,7 @@ export function ListView({ inScene, statusOf, onOpen, onQuick, onShowOnMap }: Pr
 
   const counts = useMemo(() => {
     const c = { ALL: inScene.length, NONE: 0, SCANNING: 0, CLEAR: 0, DAMAGE: 0 };
-    for (const { b } of inScene) c[(statusOf(b.id)?.status ?? "NONE") as keyof typeof c]++;
+    for (const { b } of inScene) { const s = statusOf(b.id)?.status; c[(s === "CLEAR" || s === "DAMAGE" ? s : "NONE") as keyof typeof c]++; }
     return c;
   }, [inScene, statusOf]);
 
@@ -83,9 +83,8 @@ export function ListView({ inScene, statusOf, onOpen, onQuick, onShowOnMap }: Pr
           </span>
         </button>
         <div className="lrow-quick">
-          <button title="בסריקה" className={s === "SCANNING" ? "on" : ""} onClick={() => onQuick(b, "SCANNING")}>🔵</button>
-          <button title="נסרק" className={s === "CLEAR" ? "on" : ""} onClick={() => onQuick(b, "CLEAR")}>🟢</button>
-          <button title="חריג" className={s === "DAMAGE" ? "on" : ""} onClick={() => onOpen(b)}>🔴</button>
+          <button title="נסרק - אין נפילה" className={s === "CLEAR" ? "on" : ""} onClick={() => onQuick(b, "CLEAR")}>🟢</button>
+          <button title="נפילה ודאית" className={s === "DAMAGE" ? "on" : ""} onClick={() => onOpen(b)}>🔴</button>
           <button title="הצג במפה" onClick={() => onShowOnMap(b)}>📍</button>
         </div>
       </li>
@@ -95,9 +94,8 @@ export function ListView({ inScene, statusOf, onOpen, onQuick, onShowOnMap }: Pr
   const FILTERS: { k: Filter; label: string }[] = [
     { k: "ALL", label: `הכל ${counts.ALL}` },
     { k: "NONE", label: `🟡 ממתינים ${counts.NONE}` },
-    { k: "SCANNING", label: `🔵 ${counts.SCANNING}` },
-    { k: "CLEAR", label: `🟢 ${counts.CLEAR}` },
-    { k: "DAMAGE", label: `🔴 ${counts.DAMAGE}` },
+    { k: "CLEAR", label: `🟢 אין נפילה ${counts.CLEAR}` },
+    { k: "DAMAGE", label: `🔴 נפילה ודאית ${counts.DAMAGE}` },
   ];
 
   return (

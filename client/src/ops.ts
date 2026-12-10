@@ -77,7 +77,7 @@ export function computeStats(list: Member[], statusOf: (id: string) => StatusRow
   }
   const total = seen.size;
   const scanned = clear + damage;
-  return { total, pending: total - clear - scanning - damage, scanning, clear, damage, scanned, pct: total ? Math.round((scanned / total) * 100) : 0 };
+  return { total, pending: total - clear - damage, scanning, clear, damage, scanned, pct: total ? Math.round((scanned / total) * 100) : 0 };
 }
 
 /** איחוד חברי גזרות (ללא כפילויות) */

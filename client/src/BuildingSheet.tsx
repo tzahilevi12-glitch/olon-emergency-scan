@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Building, HistoryEvent, Profile, Scene, Status, StatusRow } from "./types";
-import { DAMAGE_TAGS, STATUS_META } from "./types";
+import { STATUS_META } from "./types";
 import { addressLabel, distanceM, fmtTime, navUrl, timeAgo } from "./geo";
 import { fetchHistory } from "./api";
 
@@ -20,8 +20,7 @@ export const reporterLine = (s: { unit: string | null; team: string; reporter: s
     : `${s.unit ? s.unit + " · " : ""}ציוות ${s.team} · ${s.reporter}${s.partner ? ", " + s.partner : ""}`;
 
 export function BuildingSheet({ building: b, profile, scenes, status, onClose, onSetStatus, onOpenSceneHere }: Props) {
-  const [damageMode, setDamageMode] = useState(false);
-  const [tags, setTags] = useState<string[]>([]);
+  const [fallMode, setFallMode] = useState(false);
   const [note, setNote] = useState("");
   const [history, setHistory] = useState<HistoryEvent[] | null>(null);
   const [showHistory, setShowHistory] = useState(false);
@@ -29,8 +28,7 @@ export function BuildingSheet({ building: b, profile, scenes, status, onClose, o
   const sceneIds = scenes.map((s) => s.id);
 
   useEffect(() => {
-    setDamageMode(false);
-    setTags(status?.status === "DAMAGE" ? status.tags : []);
+    setFallMode(false);
     setNote("");
     setShowHistory(false);
     setHistory(null);
@@ -56,7 +54,7 @@ export function BuildingSheet({ building: b, profile, scenes, status, onClose, o
     setBusy(true);
     const ok = await onSetStatus(s, extra ?? { note: note.trim() || undefined });
     setBusy(false);
-    if (ok && s !== "SCANNING") onClose();
+    if (ok) onClose();
     if (ok) setNote("");
   };
 
@@ -109,68 +107,45 @@ export function BuildingSheet({ building: b, profile, scenes, status, onClose, o
             </div>
           </div>
 
-          {!damageMode ? (
+          {!fallMode ? (
             <>
-              <div className="status-btns">
-                <button disabled={busy} className={`sbtn sb-SCANNING ${cur === "SCANNING" ? "on" : ""}`} onClick={() => act("SCANNING")}>
-                  🔵<span>בסריקה כעת</span>
+              <div className="two-btns">
+                <button disabled={busy} className={`big-btn big-clear ${cur === "CLEAR" ? "on" : ""}`} onClick={() => act("CLEAR", {})}>
+                  <span>🟢</span>נסרק - אין נפילה
                 </button>
-                <button disabled={busy} className={`sbtn sb-CLEAR ${cur === "CLEAR" ? "on" : ""}`} onClick={() => act("CLEAR")}>
-                  🟢<span>נסרק – תקין</span>
-                </button>
-                <button disabled={busy} className={`sbtn sb-DAMAGE ${cur === "DAMAGE" ? "on" : ""}`} onClick={() => setDamageMode(true)}>
-                  🔴<span>חריג / נזק</span>
+                <button disabled={busy} className={`big-btn big-fall ${cur === "DAMAGE" ? "on" : ""}`} onClick={() => setFallMode(true)}>
+                  <span>🔴</span>נפילה ודאית
                 </button>
               </div>
-              <input
-                className="note-input"
-                placeholder="הערה (לא חובה) – תצורף לדיווח"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-              />
-              <div className="row-btns">
+              <div className="row-btns small-actions">
                 {cur && (
-                  <button className="btn btn-ghost" disabled={busy} onClick={() => act(null, {})}>
-                    ↩️ ביטול סטטוס (טעות)
+                  <button className="btn btn-ghost btn-sm" disabled={busy} onClick={() => act(null, {})}>
+                    ↩️ איפוס סימון
                   </button>
                 )}
-                <button className="btn btn-ghost" onClick={() => setShowHistory((v) => !v)}>
+                <button className="btn btn-ghost btn-sm" onClick={() => setShowHistory((v) => !v)}>
                   🕓 היסטוריה
                 </button>
-                <a className="btn btn-ghost" href={navUrl(b.lat, b.lng)} target="_blank" rel="noreferrer">
+                <a className="btn btn-ghost btn-sm" href={navUrl(b.lat, b.lng)} target="_blank" rel="noreferrer">
                   🧭 ניווט
                 </a>
               </div>
             </>
           ) : (
             <div className="damage-form">
-              <b>סוג החריג (ניתן לבחור כמה):</b>
-              <div className="chips">
-                {DAMAGE_TAGS.map((t) => (
-                  <button
-                    key={t}
-                    className={`chip ${tags.includes(t) ? "on" : ""}`}
-                    onClick={() => setTags((ts) => (ts.includes(t) ? ts.filter((x) => x !== t) : [...ts, t]))}
-                  >
-                    {tags.includes(t) ? "✓ " : ""}
-                    {t}
-                  </button>
-                ))}
-              </div>
               <textarea
-                placeholder="הערה חופשית (קומה, מספר נפגעים, פרטים נוספים)…"
+                placeholder="הערה קצרה (לא חובה) – קומה, נפגעים, פרטים…"
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                rows={3}
+                rows={2}
+                autoFocus
               />
-              <div className="row-btns">
-                <button className="btn btn-danger btn-lg grow" disabled={busy} onClick={() => act("DAMAGE", { tags, note: note.trim() || undefined })}>
-                  🔴 שמירת חריג
-                </button>
-                <button className="btn btn-ghost" onClick={() => setDamageMode(false)}>
-                  חזרה
-                </button>
-              </div>
+              <button className="big-btn big-fall" disabled={busy} onClick={() => act("DAMAGE", { note: note.trim() || undefined })}>
+                <span>🔴</span>דווח נפילה ודאית
+              </button>
+              <button className="btn btn-ghost" onClick={() => setFallMode(false)}>
+                חזרה
+              </button>
             </div>
           )}
 

@@ -172,7 +172,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
 
     const useLabels = zoom >= LABEL_ZOOM && visible.length <= MAX_LABELS;
     const dotStyle = (st: StatusRow | undefined, inScene: boolean): L.CircleMarkerOptions => {
-      const color = st?.status === "DAMAGE" ? "#ef4444" : st?.status === "CLEAR" ? "#22c55e" : st?.status === "SCANNING" ? "#3b82f6" : inScene ? "#facc15" : "#9ca3af";
+      const color = st?.status === "DAMAGE" ? "#ef4444" : st?.status === "CLEAR" ? "#22c55e" : inScene ? "#facc15" : "#9ca3af";
       const strong = !!st?.status || inScene;
       return {
         renderer: l.canvas,
@@ -232,6 +232,18 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
         const inScene = p.inSceneIds.has(b.id);
         const st = inScene ? p.statusById.get(b.id) : undefined;
         if (!showAll && !inScene) continue;
+        if (st?.status === "DAMAGE") {
+          // נפילה ודאית – סמן אדום מהבהב גם בזום רחוק
+          const fm = L.marker([b.lat, b.lng], {
+            icon: L.divIcon({ className: "bm-wrap", html: `<div class="bm bm-DAMAGE bm-in bm-noaddr"></div>`, iconSize: [0, 0] }),
+            keyboard: false,
+            title: addressLabel(b),
+            zIndexOffset: 1000,
+          });
+          fm.on("click", () => propsRef.current.onBuildingClick(b));
+          l.buildings.addLayer(fm);
+          continue;
+        }
         const m = L.circleMarker([b.lat, b.lng], dotStyle(st, inScene));
         m.on("click", () => propsRef.current.onBuildingClick(b));
         l.buildings.addLayer(m);
