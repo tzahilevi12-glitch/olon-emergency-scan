@@ -133,7 +133,64 @@ const sceneSelect = {
   forceStatus: true, forceUnit: true, forceTeam: true, forceMembers: true, forceBy: true, forceUpdatedAt: true,
   eod: true, mda: true, fire: true, city: true, clearedAt: true, clearedBy: true,
   forceArrivedAt: true, completedAt: true,
+  isDrill: true, simDamage: true, simBuildingId: true,
 } as const;
+
+/* ---------- סימולציה / תרגיל ---------- */
+
+const SIM_DAMAGE_LABEL = { LIGHT: "פגיעה קלה (רסיסים / זכוכיות)", MEDIUM: "פגיעה בינונית (חזית / גג)", SEVERE: "פגיעה קשה (הרס מבני / לכודים)" } as const;
+type SimDamageKey = keyof typeof SIM_DAMAGE_LABEL;
+
+const getSim = async () =>
+  (await prisma.simState.findUnique({ where: { id: "global" } })) ?? { id: "global", active: false, startedAt: null, startedBy: null, updatedAt: new Date(0) };
+
+/** המבנה הקרוב ביותר לנקודת הנפילה – "המבנה הפגוע" בהדמיה */
+async function nearestBuildingId(lat: number, lng: number): Promise<string | null> {
+  const k = Math.cos((lat * Math.PI) / 180);
+  const rows = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT id FROM "Building"
+    WHERE lat BETWEEN ${lat - 0.002} AND ${lat + 0.002} AND lng BETWEEN ${lng - 0.0025} AND ${lng + 0.0025}
+    ORDER BY (lat - ${lat}) * (lat - ${lat}) + (lng - ${lng}) * (lng - ${lng}) * ${k * k}
+    LIMIT 1`;
+  return rows[0]?.id ?? null;
+}
+
+api.post("/sim", h(async (req, res) => {
+  const actor = requireActor(req.body, "commander");
+  const active = !!req.body?.active;
+  const now = new Date();
+  const sim = await prisma.simState.upsert({
+    where: { id: "global" },
+    create: { id: "global", active, startedAt: active ? now : null, startedBy: active ? actor.name : null },
+    update: { active, startedAt: active ? now : null, startedBy: active ? actor.name : null },
+  });
+  let closed = 0;
+  if (!active) {
+    // סיום תרגיל – סגירת כל זירות התרגיל הפתוחות
+    const drills = await prisma.scene.findMany({ where: { isDrill: true, closedAt: null }, select: { id: true } });
+    for (const d of drills) {
+      await prisma.scene.update({ where: { id: d.id }, data: { closedAt: now } });
+      await logScene(d.id, "close", "התרגיל הסתיים – זירת התרגיל נסגרה", actor);
+    }
+    closed = drills.length;
+  }
+  broadcast("change", { sim: true });
+  res.json({ sim, closed });
+}));
+
+api.post("/scenes/:id/sim-damage", h(async (req, res) => {
+  const actor = requireActor(req.body, "commander");
+  const id = String(req.params.id);
+  const level = String(req.body?.level) as SimDamageKey;
+  if (!(level in SIM_DAMAGE_LABEL)) throw new HttpError(400, "רמת נזק לא תקינה");
+  const cur = await prisma.scene.findUnique({ where: { id }, select: { isDrill: true } });
+  if (!cur) throw new HttpError(404, "הזירה לא נמצאה");
+  if (!cur.isDrill) throw new HttpError(409, "הדמיית נזק זמינה רק בזירת תרגיל");
+  const scene = await prisma.scene.update({ where: { id }, data: { simDamage: level }, select: sceneSelect });
+  await logScene(id, "sim", `הדמיית נזק: ${SIM_DAMAGE_LABEL[level]}`, actor);
+  broadcast("change", { sceneId: id });
+  res.json(scene);
+}));
 
 async function completionCheck(ids: string[]) {
   for (const l of await recomputeCompletion(ids))
@@ -171,15 +228,18 @@ api.post("/scenes", h(async (req, res) => {
   const sector = parseSector(req.body);
   const address = str(req.body?.address, 120);
   const name = str(req.body?.name, 120) ?? (address ? `נפילה – ${address}` : "מוקד נפילה");
+  // במצב סימולציה כל נפילה חדשה היא זירת תרגיל
+  const drill = (await getSim()).active;
   const scene = await prisma.scene.create({
     data: {
       name, address, centerLat: lat, centerLng: lng,
       radius: sector.radius ?? null, streets: sector.streets ?? [],
       createdBy: actor.name, team: actor.team,
+      ...(drill ? { isDrill: true, simDamage: "MEDIUM" as const, simBuildingId: await nearestBuildingId(lat, lng) } : {}),
     },
     select: sceneSelect,
   });
-  await logScene(scene.id, "open", `נפתח מוקד נפילה: ${name}`, actor);
+  await logScene(scene.id, "open", `${drill ? "🧪 תרגיל – " : ""}נפתח מוקד נפילה: ${name}`, actor);
   broadcast("change", { sceneId: scene.id });
   res.status(201).json(scene);
 }));
@@ -405,7 +465,7 @@ api.get("/sync", h(async (req, res) => {
   const sinceMs = Number(req.query.since) || 0;
   const since = new Date(Math.max(0, sinceMs - 5000));
   const full = sinceMs === 0;
-  const [scenes, statuses, units] = await Promise.all([
+  const [scenes, statuses, units, sim] = await Promise.all([
     prisma.scene.findMany({
       where: full ? { closedAt: null } : { updatedAt: { gte: since } },
       select: sceneSelect,
@@ -422,8 +482,9 @@ api.get("/sync", h(async (req, res) => {
       orderBy: { startedAt: "asc" },
       select: unitSelect,
     }),
+    getSim(),
   ]);
-  res.json({ serverTime, full, scenes, statuses, units });
+  res.json({ serverTime, full, scenes, statuses, units, sim: { active: sim.active, startedAt: sim.startedAt, startedBy: sim.startedBy } });
 }));
 
 api.get("/events", (_req, res) => {

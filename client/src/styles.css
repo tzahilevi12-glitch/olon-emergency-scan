@@ -717,3 +717,82 @@ code { background: #1e293b; color: #e2e8f0; }
 .land-form .grid2 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .land-form .grid2 label { min-width: 0; }
 .land-form input { width: 100%; min-width: 0; }
+
+/* ===== סימולציה / תרגיל ===== */
+.sim-banner {
+  margin: -8px -8px 6px; padding: 7px 10px; text-align: center; font-weight: 900; font-size: 0.95rem; color: #1a1200;
+  background: linear-gradient(90deg, #f59e0b, #facc15, #f59e0b); background-size: 200% 100%;
+  box-shadow: 0 0 18px #f59e0baa; animation: simglow 1.2s infinite, simslide 3s linear infinite; letter-spacing: 0.3px;
+}
+@keyframes simglow { 50% { filter: brightness(1.25); box-shadow: 0 0 30px #facc15; } }
+@keyframes simslide { to { background-position: 200% 0; } }
+.sim-toggle {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; flex-shrink: 0; line-height: 1.1; max-width: 92px;
+  background: #0b1222cc; border: 1px solid #a16207; color: #fcd34d; border-radius: 12px; padding: 4px 8px; text-align: center;
+}
+.sim-toggle span { font-size: 1.15rem; }
+.sim-toggle small { font-size: 0.64rem; font-weight: 700; }
+.sim-toggle.on { background: #f59e0b; color: #1a1200; border-color: #fde047; box-shadow: 0 0 16px #facc15cc; animation: simglow 1.2s infinite; }
+.fab-3d { background: #1a1200 !important; color: #fcd34d !important; border: 2px solid #f59e0b !important; }
+.fab-3d.on { background: #f59e0b !important; color: #1a1200 !important; }
+
+.sim3d { position: absolute; inset: 0; z-index: 850; background: #0b0f19; overflow: hidden; }
+.sim3d-loading { display: flex; align-items: center; justify-content: center; color: #fcd34d; font-weight: 700; }
+.sim3d-map { position: absolute; inset: 0; }
+.sim3d-fx { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+.sim3d-head {
+  position: absolute; top: 8px; right: 8px; z-index: 3; display: flex; gap: 6px; align-items: center;
+  background: #0b0f19d9; border: 1px solid #a16207; border-radius: 12px; padding: 5px 6px 5px 10px; color: #fcd34d; font-weight: 800; font-size: 0.82rem;
+}
+.sim3d-head button { background: #1f2937; color: #fff; border: 1px solid #374151; border-radius: 9px; padding: 5px 9px; font-weight: 700; }
+.sim3d-info {
+  position: absolute; bottom: 14px; right: 10px; z-index: 3; display: flex; flex-direction: column; gap: 2px; text-align: right; max-width: 70%;
+  background: #1d0805e6; border: 2px solid #ef4444; color: #fecaca; border-radius: 14px; padding: 8px 12px; box-shadow: 0 0 18px #ef444466;
+}
+.sim3d-info b { font-size: 1rem; color: #fff; }
+.sim3d-info small { font-size: 0.76rem; }
+.sim3d-empty, .sim3d-note {
+  position: absolute; left: 50%; transform: translateX(-50%); z-index: 3; background: #0b0f19e6; color: #fcd34d;
+  border: 1px solid #a16207; border-radius: 12px; padding: 8px 12px; font-weight: 700; font-size: 0.85rem; text-align: center; max-width: 90%;
+}
+.sim3d-empty { top: 50%; }
+.sim3d-note { bottom: 90px; font-size: 0.72rem; }
+.sim3d .maplibregl-ctrl-attrib { font-size: 9px; }
+.pin3d { position: relative; transform: none; cursor: pointer; }
+.zone-label {
+  background: #0b0f19cc; color: #fff; border: 1.5px solid; border-radius: 8px; padding: 1px 6px; font-size: 11px; font-weight: 700; white-space: nowrap;
+  pointer-events: none;
+}
+.sim3d.shake { animation: shake 0.6s cubic-bezier(.36,.07,.19,.97); }
+@keyframes shake {
+  10%, 90% { transform: translate(-2px, 1px); } 20%, 80% { transform: translate(4px, -2px); }
+  30%, 50%, 70% { transform: translate(-6px, 3px); } 40%, 60% { transform: translate(6px, -3px); }
+}
+.sim-card { border: 2px solid #f59e0b; background: #1f1503; border-radius: 14px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.sim-card-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; color: #fcd34d; }
+.sim-levels { display: flex; flex-direction: column; gap: 6px; }
+.sim-level {
+  text-align: right; border-radius: 12px; padding: 10px 12px; font-weight: 800; border: 2px solid #374151; background: #111827; color: #e5e7eb; min-height: 46px;
+}
+.sim-level.lvl-LIGHT.on { border-color: #facc15; background: #3a2f07; color: #fde68a; }
+.sim-level.lvl-MEDIUM.on { border-color: #f97316; background: #3a1d07; color: #fdba74; }
+.sim-level.lvl-SEVERE.on { border-color: #ef4444; background: #3b0a0a; color: #fecaca; }
+/* MapLibre מגדיר .maplibregl-map { position: relative } – לשמור על מילוי מלא של אזור המפה */
+.sim3d .sim3d-map.maplibregl-map, .sim3d .sim3d-map { position: absolute !important; inset: 0; width: 100%; height: 100%; }
+.sim3d-head { right: auto; left: 8px; max-width: calc(100% - 96px); flex-wrap: wrap; }
+.sim3d-info { right: auto; left: 8px; bottom: auto; top: 54px; max-width: calc(100% - 96px); }
+.sim3d-note { left: 60px; right: 96px; transform: none; bottom: 12px; }
+.sim3d .maplibregl-ctrl-bottom-left { bottom: 40px; }
+.sim3d { z-index: 950; }
+.map-fabs { z-index: 960; }
+@media (max-width: 600px) {
+  .sim3d-head span { display: none; }
+  .sim3d-head { padding: 4px; }
+  /* בנייד: כרטיס המידע בתחתית כדי לא להסתיר את מוקד הפגיעה במרכז */
+  .sim3d-info { top: auto; bottom: 8px; padding: 6px 10px; }
+  .sim3d-note { left: 8px; right: 96px; top: 52px; bottom: auto; font-size: 0.68rem; padding: 5px 8px; }
+  .sim3d .maplibregl-ctrl-bottom-left { display: none; } /* בנייד מסובבים/מטים בשתי אצבעות */
+}
+
+/* בזמן תצוגת תלת-ממד מסתירים את פקדי Leaflet שמתחת לשכבה */
+.map-wrap.is3d .leaflet-control-container { display: none; }

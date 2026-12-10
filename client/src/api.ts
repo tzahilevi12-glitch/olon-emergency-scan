@@ -1,5 +1,5 @@
 import type {
-  AgencyKey, AgencyStatus, Building, HistoryEvent, Profile, Scene, SceneLogEvent, Status, StatusRow, Team,
+  AgencyKey, AgencyStatus, Building, HistoryEvent, Profile, Scene, SceneLogEvent, SimDamage, SimState, Status, StatusRow, Team,
 } from "./types";
 
 export class ApiError extends Error {
@@ -38,6 +38,7 @@ export interface SyncResponse {
   scenes: Scene[];
   statuses: StatusRow[];
   units: Team[];
+  sim?: SimState;
 }
 
 export const fetchSync = (since: number) => req<SyncResponse>(`/api/sync?since=${since}`);
@@ -98,3 +99,9 @@ export async function importFile(text: string, opts: { format: string; mode: str
 }
 
 export const fetchConfig = () => req<{ importProtected: boolean }>("/api/config");
+
+/* ---------- סימולציה / תרגיל ---------- */
+export const setSimulation = (actor: Profile, active: boolean) =>
+  post<{ sim: SimState; closed: number }>("/api/sim", { actor, active });
+export const setSimDamage = (actor: Profile, sceneId: string, level: SimDamage) =>
+  post<Scene>(`/api/scenes/${e(sceneId)}/sim-damage`, { actor, level });

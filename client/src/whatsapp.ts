@@ -16,6 +16,7 @@ export function buildCommanderSummary(opts: {
 }): string {
   const { scenes, membersOf, statusOf } = opts;
   const L: string[] = [];
+  if (opts.scenes.some((x) => x.isDrill)) L.push(`🧪 *תרגיל - סימולציה / אינו אירוע אמת*`);
   L.push(`📋 *דוח התקדמות סריקות – חולון*`);
   L.push(`🕒 נכון ל: ${fmtDateTime(Date.now())} · מפקד: ${opts.commander}`);
   L.push(`💥 מוקדי נפילה פעילים: ${scenes.length}`);
@@ -81,6 +82,7 @@ export function buildStatusMessage(opts: {
   commander: string;
 }): string {
   const L: string[] = [];
+  if (opts.scenes.some((x) => x.isDrill)) L.push(`🧪 *תרגיל - סימולציה / אינו אירוע אמת*`);
   L.push(`🚨 *סטטוס נפילות – העיר חולון*`);
   L.push(`🕒 ${fmtDateTime(Date.now())} | חפ"ק: ${opts.commander}`);
   const hot = opts.scenes.filter((s) => s.forceStatus === "NONE" && !s.clearedAt);

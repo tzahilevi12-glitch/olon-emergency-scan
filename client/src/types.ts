@@ -42,6 +42,10 @@ export interface Scene {
   clearedBy: string | null;
   forceArrivedAt: string | null; // הגעת כוח ראשון
   completedAt: string | null; // השלמת סריקת הגזרה / אישור חבלן
+  // תרגיל / סימולציה
+  isDrill: boolean;
+  simDamage: SimDamage | null;
+  simBuildingId: string | null;
 }
 
 export interface StatusRow {
@@ -128,3 +132,17 @@ export const profileLabel = (p: Profile) =>
 /** זירה שהכוח שלה סיים משמרת ושוחרר – ממתינה לכוח מחליף */
 export const awaitingReplacement = (s: Scene) => s.forceStatus === "NONE" && !!s.forceArrivedAt && !s.clearedAt;
 export const hotLabel = (s: Scene) => (awaitingReplacement(s) ? "זירה חמה — ממתין לכוח מחליף" : "זירה חמה – טרם הגיע כוח!");
+
+/* ---------- סימולציה / תרגיל ---------- */
+export type SimDamage = "LIGHT" | "MEDIUM" | "SEVERE";
+export interface SimState {
+  active: boolean;
+  startedAt: string | null;
+  startedBy: string | null;
+}
+export const SIM_DAMAGE: { key: SimDamage; label: string; short: string }[] = [
+  { key: "LIGHT", label: "פגיעה קלה (רסיסים / זכוכיות)", short: "קלה" },
+  { key: "MEDIUM", label: "פגיעה בינונית (פגיעה בחזית / גג)", short: "בינונית" },
+  { key: "SEVERE", label: "פגיעה קשה (הרס מבני / לכודים פוטנציאליים)", short: "קשה" },
+];
+export const SIM_BANNER = "תרגיל - סימולציה פעילה / אינו אירוע אמת";

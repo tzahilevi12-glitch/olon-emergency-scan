@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AgencyKey, AgencyStatus, Building, Profile, Scene, Status, StatusRow } from "./types";
-import { awaitingReplacement, hotLabel, profileLabel } from "./types";
+import { SIM_BANNER, awaitingReplacement, hotLabel, profileLabel } from "./types";
 import { MapView, type BaseLayer, type DraftSector, type MapHandle } from "./MapView";
 import { SearchBar } from "./SearchBar";
 import { LoginScreen } from "./LoginScreen";
@@ -12,7 +12,7 @@ import { ListView } from "./ListView";
 import { ImportModal } from "./ImportModal";
 import {
   ApiError, createScene, endAllShifts, endShift, fetchBuildings, fetchConfig, setAgency, setBuildingStatus, setClearance,
-  setForce, shiftHeartbeat, startShift, updateScene,
+  setForce, setSimDamage, setSimulation, shiftHeartbeat, startShift, updateScene,
 } from "./api";
 import {
   applyOptimistic, confirmStatus, revertOptimistic, setBuildingsChangedHandler, startSync, statusKey, syncNow,
@@ -48,6 +48,9 @@ const loadProfile = (): Profile | null => {
   }
 };
 
+// תצוגת תלת-ממד לתרגיל – נטענת רק כשנפתחת (MapLibre כבד)
+const Sim3DView = lazy(() => import("./Sim3DView"));
+
 function routeRoleFromPath(): Profile["role"] | null {
   const p = window.location.pathname.replace(/\/+$/, "").toLowerCase();
   if (p === "/command") return "commander";
@@ -61,6 +64,8 @@ export function App() {
   const [routeRole] = useState(routeRoleFromPath);
   const [editProfile, setEditProfile] = useState(false);
   const [c2Tab, setC2Tab] = useState<C2Tab>("falls");
+  const [view3d, setView3d] = useState(false);
+  const auto3dDone = useRef(false);
   const [shiftNotice, setShiftNotice] = useState<string | null>(null);
   const [buildings, setBuildings] = useState<Building[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -236,6 +241,20 @@ export function App() {
     });
   const selectedScenes = selected ? (ops.buildingScenes.get(selected.id) ?? []).map((id) => sync.scenes.get(id)!).filter(Boolean) : [];
   const openScene = openSceneId ? sync.scenes.get(openSceneId) ?? null : null;
+  // סימולציה / תרגיל
+  const sim = sync.sim;
+  const drillScenes = useMemo(() => ops.scenes.filter((x) => x.isDrill), [ops.scenes]);
+  useEffect(() => {
+    if (!sim.active) {
+      setView3d(false);
+      auto3dDone.current = false;
+    } else if (drillScenes.length && !auto3dDone.current) {
+      // כניסה במצב תרגיל עם זירה פעילה – פתיחה אוטומטית בתלת-ממד (גם לכוחות בשטח)
+      auto3dDone.current = true;
+      setView3d(true);
+    }
+  }, [sim.active, drillScenes.length]);
+
   // כוחות פעילים בשטח (ללא משמרות שהסתיימו)
   const teams = useMemo(
     () => [...sync.teams.values()].filter((t) => !t.endedAt).sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
@@ -346,7 +365,12 @@ export function App() {
       setPicking(false);
       setOpenSceneId(s.id);
       mapRef.current?.fitScene(s);
-      showToast(draft.sceneId ? "הזירה עודכנה" : `💥 נפתחה זירה: ${s.address ?? s.name}`, "ok");
+      if (s.isDrill && !draft.sceneId) {
+        setScope(s.id);
+        setView3d(true);
+        auto3dDone.current = true;
+      }
+      showToast(draft.sceneId ? "הזירה עודכנה" : `${s.isDrill ? "🧪 תרגיל – " : "💥 "}נפתחה זירה: ${s.address ?? s.name}`, "ok");
       void syncNow();
     } catch (e: any) {
       showToast(e.message ?? "שגיאה בשמירת זירה", "err");
@@ -468,6 +492,11 @@ export function App() {
     <div className={`app ${isWide ? "wide" : ""} role-${profile.role}`}>
       {/* ---------- בר עליון ---------- */}
       <header className="topbar">
+        {sim.active && (
+          <div className="sim-banner" role="alert">
+            🧪 {SIM_BANNER}
+          </div>
+        )}
         <div className="topbar-row">
           <SearchBar buildings={buildings} onSelect={(b) => selectBuilding(b, true)} />
           <button className="icon-btn menu-btn" onClick={() => setMenuOpen((v) => !v)} aria-label="תפריט">
@@ -514,6 +543,31 @@ export function App() {
                 <b>🎖️ {profile.name}</b>
               </div>
             </div>
+            <button
+              className={`sim-toggle ${sim.active ? "on" : ""}`}
+              onClick={async () => {
+                const next = !sim.active;
+                if (
+                  !confirm(
+                    next
+                      ? "להפעיל מצב סימולציה / תרגיל?\nכל המסכים (כולל כוחות בשטח) יציגו באנר תרגיל, וכל נפילה חדשה תיפתח כזירת תרגיל עם הדמיית תלת-ממד."
+                      : `לסיים את התרגיל?${drillScenes.length ? `\n${drillScenes.length} זירות התרגיל ייסגרו.` : ""}`
+                  )
+                )
+                  return;
+                try {
+                  const r = await setSimulation(profile, next);
+                  showToast(next ? "🧪 מצב סימולציה / תרגיל הופעל" : `התרגיל הסתיים${r.closed ? ` · ${r.closed} זירות תרגיל נסגרו` : ""}`, "ok");
+                  void syncNow();
+                } catch (e: any) {
+                  showToast(e?.message ?? "שגיאה", "err");
+                }
+              }}
+              title="מצב סימולציה / תרגיל"
+            >
+              <span>🧪</span>
+              <small>{sim.active ? "תרגיל פעיל" : "מצב סימולציה / תרגיל"}</small>
+            </button>
             <button
               className={`units-chip ${teams.length ? "" : "empty"}`}
               onClick={() => {
@@ -607,7 +661,7 @@ export function App() {
       {!sync.online && <div className="banner warn">⚠️ אין חיבור לשרת – מנסה להתחבר מחדש…</div>}
 
       <main className="main">
-        <div className="map-wrap" style={{ display: showMap ? undefined : "none" }}>
+        <div className={"map-wrap" + (view3d && sim.active && !picking ? " is3d" : "")} style={{ display: showMap ? undefined : "none" }}>
           <MapView
             ref={mapRef}
             buildings={buildings}
@@ -645,6 +699,11 @@ export function App() {
             onGpsError={(m) => showToast(m, "err")}
           />
           <div className="map-fabs">
+            {sim.active && (
+              <button className={`fab fab-3d ${view3d ? "on" : ""}`} onClick={() => setView3d((v) => !v)} title="תצוגת תלת-ממד">
+                🧊<small>{view3d ? "2D" : "3D"}</small>
+              </button>
+            )}
             <button className="fab" onClick={() => setBaseLayer((l) => (l === "sat" ? "street" : "sat"))} title="החלפת שכבה">
               {baseLayer === "sat" ? "🗺️" : "🛰️"}
               <small>{baseLayer === "sat" ? "מפה" : "תצ\"א"}</small>
@@ -666,6 +725,20 @@ export function App() {
               </button>
             )}
           </div>
+          {view3d && sim.active && !picking && (
+            <Suspense fallback={<div className="sim3d sim3d-loading">טוען תצוגת תלת-ממד…</div>}>
+              <Sim3DView
+                buildings={buildings}
+                scenes={ops.scenes}
+                focusSceneId={openSceneId ?? scopeScene?.id ?? null}
+                inSceneIds={ops.sectorIds}
+                statusById={ops.statusById}
+                onBuildingClick={(b) => setSelectedId(b.id)}
+                onSceneClick={(id) => openFall(id, false)}
+                onClose={() => setView3d(false)}
+              />
+            </Suspense>
+          )}
           {picking && <div className="hint pick">👆 לחץ על המפה במקום הנפילה</div>}
           <div className="map-legend">
             <span><i className="lg-y" />ממתין לסריקה</span>
@@ -817,6 +890,11 @@ export function App() {
           onClearForce={() => sceneAction(() => setForce(profile, openScene.id, { action: "clear" }), "שיוך הכוח בוטל")}
           onAgency={(k: AgencyKey, st: AgencyStatus) => sceneAction(() => setAgency(profile, openScene.id, k, st))}
           onClearance={(c) => sceneAction(() => setClearance(profile, openScene.id, c), c ? "✅ אישור חבלן הופץ לכל הכוחות" : "אישור החבלן בוטל")}
+          onSimDamage={(lvl) => sceneAction(() => setSimDamage(profile, openScene.id, lvl), "🧪 רמת הנזק בהדמיה עודכנה")}
+          onShow3d={() => {
+            setScope(openScene.id);
+            setView3d(true);
+          }}
           onEdit={() => {
             const s = openScene;
             setOpenSceneId(null);

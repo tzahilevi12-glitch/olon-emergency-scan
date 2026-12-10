@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { fetchSync } from "./api";
-import type { Scene, StatusRow, Team } from "./types";
+import type { Scene, SimState, StatusRow, Team } from "./types";
 
 /**
  * מאגר סנכרון צוותי:
@@ -11,6 +11,7 @@ export interface SyncState {
   scenes: Map<string, Scene>; // זירות פתוחות
   statuses: Map<string, StatusRow>; // key = sceneId|buildingId
   teams: Map<string, Team>; // צוותי שטח פעילים
+  sim: SimState; // מצב סימולציה / תרגיל
   online: boolean;
   live: boolean; // SSE מחובר
   lastSync: number;
@@ -19,7 +20,7 @@ export interface SyncState {
 const POLL_MS = 3000;
 export const statusKey = (sceneId: string, buildingId: string) => `${sceneId}|${buildingId}`;
 
-let state: SyncState = { scenes: new Map(), statuses: new Map(), teams: new Map(), online: true, live: false, lastSync: 0 };
+let state: SyncState = { scenes: new Map(), statuses: new Map(), teams: new Map(), sim: { active: false, startedAt: null, startedBy: null }, online: true, live: false, lastSync: 0 };
 const listeners = new Set<() => void>();
 let since = 0;
 let inflight: Promise<void> | null = null;
@@ -63,7 +64,7 @@ export function syncNow(): Promise<void> {
       const teams = res.full ? new Map<string, Team>() : new Map(state.teams);
       for (const t of res.units ?? []) teams.set(t.id, t);
       since = res.serverTime;
-      emit({ scenes, statuses, teams, online: true, lastSync: Date.now() });
+      emit({ scenes, statuses, teams, sim: res.sim ?? state.sim, online: true, lastSync: Date.now() });
     } catch {
       emit({ online: false });
     } finally {

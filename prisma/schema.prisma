@@ -65,6 +65,11 @@ model Scene {
   clearedAt  DateTime?
   clearedBy  String?
 
+  // תרגיל / סימולציה
+  isDrill       Boolean    @default(false)
+  simDamage     SimDamage? // רמת נזק מדומה
+  simBuildingId String? // המבנה הפגוע בהדמיה
+
   statuses BuildingStatus[]
   events   StatusEvent[]
   log      SceneEvent[]
@@ -159,4 +164,20 @@ model StatusEvent {
   building Building @relation(fields: [buildingId], references: [id], onDelete: Cascade)
 
   @@index([sceneId, buildingId, createdAt])
+}
+
+/** רמת נזק בהדמיה (תרגיל) */
+enum SimDamage {
+  LIGHT  // פגיעה קלה – רסיסים / זכוכיות
+  MEDIUM // פגיעה בינונית – חזית / גג
+  SEVERE // פגיעה קשה – הרס מבני / לכודים
+}
+
+/** מצב סימולציה / תרגיל – רשומה גלובלית אחת (id = "global") */
+model SimState {
+  id        String    @id @default("global")
+  active    Boolean   @default(false)
+  startedAt DateTime?
+  startedBy String?
+  updatedAt DateTime  @updatedAt
 }

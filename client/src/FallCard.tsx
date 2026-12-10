@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import type { AgencyKey, AgencyStatus, Profile, Scene, SceneLogEvent, Team } from "./types";
-import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT, awaitingReplacement } from "./types";
+import type { AgencyKey, AgencyStatus, Profile, Scene, SceneLogEvent, SimDamage, Team } from "./types";
+import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT, SIM_DAMAGE, awaitingReplacement } from "./types";
 import { fmtTime, navUrl, timeAgo } from "./geo";
 import { fetchSceneLog } from "./api";
 import type { Stats } from "./ops";
@@ -21,6 +21,8 @@ interface Props {
   onEdit(): void;
   onCloseScene(): Promise<void>;
   onShowTasks(): void;
+  onSimDamage(level: SimDamage): Promise<void>;
+  onShow3d(): void;
 }
 
 /** כרטיס שליטה על מוקד הנפילה */
@@ -73,6 +75,33 @@ export function FallCard(p: Props) {
       </div>
 
       <div className="sheet-body">
+        {s.isDrill && (
+          <section className="sim-card">
+            <div className="sim-card-head">
+              <b>🧪 הדמיית נזק – תרגיל</b>
+              <button className="btn btn-ghost btn-sm" onClick={p.onShow3d}>
+                🧊 הצג בתלת-ממד
+              </button>
+            </div>
+            {isCmd ? (
+              <div className="sim-levels">
+                {SIM_DAMAGE.map((d) => (
+                  <button
+                    key={d.key}
+                    disabled={busy}
+                    className={`sim-level lvl-${d.key} ${(s.simDamage ?? "MEDIUM") === d.key ? "on" : ""}`}
+                    onClick={() => run(() => p.onSimDamage(d.key))}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className={`sim-level lvl-${s.simDamage ?? "MEDIUM"} on`}>{SIM_DAMAGE.find((d) => d.key === (s.simDamage ?? "MEDIUM"))!.label}</div>
+            )}
+            <small className="muted">רמת הנזק קובעת את גובה עמוד העשן ואת רוחב טבעות ההרס במפה. אינו אירוע אמת.</small>
+          </section>
+        )}
         <SceneTimer scene={s} />
         {/* אישור חבלן */}
         {cleared && (
