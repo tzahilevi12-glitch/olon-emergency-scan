@@ -51,6 +51,10 @@ export function SearchBar({ buildings, onSelect, placeholder }: Props) {
       if (e.norm.startsWith(streetPart)) return 1;
       if (e.norm.split(" ").some((w) => w.startsWith(streetPart))) return 2;
       if (e.norm.includes(streetPart)) return 3;
+      // סדר מילים הפוך ("מנחם סבידור" ↔ "סבידור מנחם")
+      const qw = streetPart.split(" ").filter(Boolean);
+      const sw = e.norm.split(" ");
+      if (qw.length > 1 && qw.every((w) => sw.some((x) => x.startsWith(w)))) return 3;
       return -1;
     };
     const matched = index.streets

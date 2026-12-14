@@ -96,7 +96,7 @@ export function parseGeoJSON(text: string, source = "geojson"): BuildingInput[] 
       name: clean(p["name:he"]) ?? clean(p["name"]),
       levels: Number.isFinite(levels) ? levels : null,
       nearLabel: null,
-      source: p["source"] === "streets2026" ? "streets2026" : source,
+      source: p["source"] === "streets2026" || p["source"] === "holon-gis" ? p["source"] : source,
     });
   });
   return dedupe(out);

@@ -3,7 +3,7 @@ import compression from "compression";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { api } from "./routes.js";
-import { autoSeedIfEmpty, ensureExtraStreets } from "./seedCore.js";
+import { applyAddressEnrichment, autoSeedIfEmpty, ensureExtraStreets } from "./seedCore.js";
 import { usingDefaultSuperKey } from "./auth.js";
 
 const app = express();
@@ -33,5 +33,6 @@ app.listen(port, () => {
   if (!process.env.COMMANDER_PIN?.trim()) console.warn("[security] COMMANDER_PIN לא הוגדר – קוד המפקדים ההתחלתי הוא 1234");
   autoSeedIfEmpty()
     .then(() => ensureExtraStreets())
+    .then(() => applyAddressEnrichment())
     .catch((e) => console.error("[seed] נכשל:", e));
 });
