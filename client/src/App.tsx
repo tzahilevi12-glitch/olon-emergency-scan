@@ -20,7 +20,7 @@ import {
   applyOptimistic, confirmStatus, revertOptimistic, setBuildingsChangedHandler, startSync, statusKey, stopSync, syncNow,
   upsertScene, useSync,
 } from "./store";
-import { addressLabel, fmtTime, nearestAddressed, sectorMembers } from "./geo";
+import { addressLabel, fmtTime, isStreetCenter, nearestAddressed, sectorMembers } from "./geo";
 import { computeStats, sceneStatus, unionMembers, useOps } from "./ops";
 import { buildCommanderSummary, buildStatusMessage, copyText } from "./whatsapp";
 import { MiniTimer, SceneTimer, fmtDur, sceneTimes } from "./timer";
@@ -77,7 +77,9 @@ export function App() {
   const [view3d, setView3d] = useState(false);
   const auto3dDone = useRef(false);
   const [shiftNotice, setShiftNotice] = useState<string | null>(null);
-  const [buildings, setBuildings] = useState<Building[]>([]);
+  // כל הנקודות מהשרת (כולל "מרכז רחוב" לחיפוש) – ומבנים לסריקה בלבד
+  const [allBuildings, setBuildings] = useState<Building[]>([]);
+  const buildings = useMemo(() => allBuildings.filter((b) => !isStreetCenter(b)), [allBuildings]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const sync = useSync();
   const ops = useOps(buildings, sync.scenes, sync.statuses);
@@ -443,6 +445,20 @@ export function App() {
 
   const selectBuilding = (b: Building, fly = false) => {
     if (draft) return;
+    if (isStreetCenter(b)) {
+      // רחוב ללא מספרי בתים ממופים – ממקדים את המפה במרכז הרחוב
+      setOpenSceneId(null);
+      setSelectedId(null);
+      if (!isWide) setView("map");
+      mapRef.current?.flyTo(b.lat, b.lng, 18);
+      mapRef.current?.highlight(b);
+      showToast(
+        profile?.role === "commander"
+          ? `📍 ${b.street} – אין מספרי בתים ממופים. לפתיחת זירה: ➕ ובחירת הרחוב בחיפוש`
+          : `📍 ${b.street} – מרכז הרחוב (אין מספרי בתים ממופים)`
+      );
+      return;
+    }
     setOpenSceneId(null);
     setSheetFall(false);
     setSelectedId(b.id);
@@ -704,7 +720,7 @@ export function App() {
             </div>
           )}
           <div className="topbar-row">
-            <SearchBar buildings={buildings} onSelect={(b) => selectBuilding(b, true)} />
+            <SearchBar buildings={allBuildings} onSelect={(b) => selectBuilding(b, true)} />
             <button className="icon-btn menu-btn" onClick={() => setMenuOpen((v) => !v)} aria-label="תפריט">
               ☰
             </button>
@@ -882,7 +898,7 @@ export function App() {
           />
           {mobile && (
             <div className="m-map-top">
-              <SearchBar buildings={buildings} onSelect={(b) => selectBuilding(b, true)} />
+              <SearchBar buildings={allBuildings} onSelect={(b) => selectBuilding(b, true)} />
               <div className="m-legend">
                 <span>🟡 ממתין</span>
                 <i>|</i>
@@ -1232,6 +1248,7 @@ export function App() {
         <SceneEditor
           draft={draft}
           buildings={buildings}
+          searchBuildings={allBuildings}
           inSectorCount={draftCount}
           picking={picking}
           onChange={setDraft}

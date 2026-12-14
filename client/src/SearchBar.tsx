@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { Building } from "./types";
-import { addressLabel, normalizeHe } from "./geo";
+import { addressLabel, isStreetCenter, normalizeHe } from "./geo";
 
 interface Props {
   buildings: Building[];
@@ -68,8 +68,11 @@ export function SearchBar({ buildings, onSelect, placeholder }: Props) {
         if (out.length >= 10) break;
       }
       if (!out.length) {
-        // אין מספר מדויק – מציעים את המספרים הקרובים ברחוב
+        // אין מספר מדויק – מציעים את המספרים הקרובים ברחוב (או את מרכז הרחוב)
         const best = matched[0]?.e;
+        const center = best?.items.find(isStreetCenter);
+        if (center && !best!.items.some((b) => b.houseNumber))
+          out.push({ kind: "building", b: center, text: addressLabel(center), sub: "אין מספרי בתים ממופים ברחוב" });
         const n = parseInt(num, 10);
         if (best) {
           const near = best.items
@@ -99,6 +102,15 @@ export function SearchBar({ buildings, onSelect, placeholder }: Props) {
 
   const choose = (r: Result) => {
     if (r.kind === "street") {
+      // רחוב ללא מספרי בתים ממופים – בוחרים ישירות את מרכז הרחוב
+      const center = r.s.items.find(isStreetCenter);
+      if (center && !r.s.items.some((b) => b.houseNumber)) {
+        setQ(addressLabel(center));
+        setOpen(false);
+        inputRef.current?.blur();
+        onSelect(center);
+        return;
+      }
       setQ(r.s.street + " ");
       setHi(0);
       inputRef.current?.focus();
@@ -152,7 +164,9 @@ export function SearchBar({ buildings, onSelect, placeholder }: Props) {
                 <>
                   <b>{r.s.street}</b>
                   <small>
-                    {r.s.items.filter((b) => b.houseNumber).length} כתובות · בחר והקלד מספר
+                    {r.s.items.some((b) => b.houseNumber)
+                      ? `${r.s.items.filter((b) => b.houseNumber).length} כתובות · בחר והקלד מספר`
+                      : "מרכז הרחוב · אין מספרי בתים ממופים"}
                   </small>
                 </>
               ) : (

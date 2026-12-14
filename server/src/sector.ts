@@ -1,6 +1,9 @@
 import { prisma } from "./db.js";
 import { distanceM } from "./addressParser.js";
 
+/** נקודות "מרכז רחוב" (רחובות ללא מספרי בתים ממופים) – מופיעות בחיפוש בלבד */
+export const isStreetCenterId = (id: string) => id.startsWith("street-center/");
+
 /** מטמון גיאוגרפי מינימלי של המבנים – לחישוב גזרות בצד השרת */
 type Geo = { id: string; street: string | null; lat: number; lng: number };
 let geo: Geo[] | null = null;
@@ -21,6 +24,7 @@ export async function sectorBuildingIds(s: { centerLat: number; centerLng: numbe
   const r = s.radius ?? 0;
   const out: string[] = [];
   for (const b of list) {
+    if (isStreetCenterId(b.id)) continue; // נקודת מרכז רחוב – לחיפוש בלבד, לא מבנה לסריקה
     if (b.street && streets.has(b.street)) out.push(b.id);
     else if (r > 0 && Math.abs(b.lat - s.centerLat) < 0.03 && distanceM(s.centerLat, s.centerLng, b.lat, b.lng) <= r) out.push(b.id);
   }

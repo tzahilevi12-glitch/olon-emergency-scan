@@ -3,7 +3,7 @@ import compression from "compression";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { api } from "./routes.js";
-import { autoSeedIfEmpty } from "./seedCore.js";
+import { autoSeedIfEmpty, ensureExtraStreets } from "./seedCore.js";
 import { usingDefaultSuperKey } from "./auth.js";
 
 const app = express();
@@ -31,5 +31,7 @@ app.listen(port, () => {
   console.log(`[server] מאזין על פורט ${port}`);
   if (usingDefaultSuperKey()) console.warn("[security] SUPER_ADMIN_KEY לא הוגדר – בשימוש ברירת המחדל. יש להגדיר מפתח חזק ב-Render!");
   if (!process.env.COMMANDER_PIN?.trim()) console.warn("[security] COMMANDER_PIN לא הוגדר – קוד המפקדים ההתחלתי הוא 1234");
-  autoSeedIfEmpty().catch((e) => console.error("[seed] נכשל:", e));
+  autoSeedIfEmpty()
+    .then(() => ensureExtraStreets())
+    .catch((e) => console.error("[seed] נכשל:", e));
 });

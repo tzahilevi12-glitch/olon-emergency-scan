@@ -14,7 +14,11 @@ export function distanceM(lat1: number, lng1: number, lat2: number, lng2: number
 export const hasAddress = (b: Building) => !!(b.street && b.houseNumber);
 
 /** תווית כתובת קריאה לבניין */
+/** נקודת "מרכז רחוב" – רחוב ללא מספרי בתים ממופים (לחיפוש ולפתיחת זירה בלבד) */
+export const isStreetCenter = (b: Pick<Building, "id">) => b.id.startsWith("street-center/");
+
 export function addressLabel(b: Building): string {
+  if (isStreetCenter(b)) return `${b.street} (מרכז הרחוב)`;
   if (b.street && b.houseNumber) return `${b.street} ${b.houseNumber}`;
   if (b.street) return `${b.street} (ללא מספר)`;
   if (b.nearLabel) return `מבנה סמוך ל${b.nearLabel}`;

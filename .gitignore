@@ -9,3 +9,5 @@ dist-server/
 
 # רשימת רחובות מקומית לבדיקה
 holon_streets_list.csv
+# רשימת רחובות חסרים (השוואה מול רשימת העירייה)
+holon_missing_streets.csv

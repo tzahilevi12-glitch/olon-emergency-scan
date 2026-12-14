@@ -17,6 +17,8 @@ export interface SceneDraft {
 interface Props {
   draft: SceneDraft;
   buildings: Building[];
+  /** לחיפוש כתובת המוקד – כולל נקודות "מרכז רחוב" */
+  searchBuildings?: Building[];
   inSectorCount: number;
   picking: boolean;
   onChange(d: SceneDraft): void;
@@ -26,7 +28,7 @@ interface Props {
 }
 
 /** פתיחה / עריכה של זירת נפילה: מוקד + גזרת סריקה (רדיוס / רחובות / שילוב) */
-export function SceneEditor({ draft, buildings, inSectorCount, picking, onChange, onTogglePick, onSubmit, onCancel }: Props) {
+export function SceneEditor({ draft, buildings, searchBuildings, inSectorCount, picking, onChange, onTogglePick, onSubmit, onCancel }: Props) {
   const [busy, setBusy] = useState(false);
   const [streetQ, setStreetQ] = useState("");
   const [customR, setCustomR] = useState(() =>
@@ -77,7 +79,7 @@ export function SceneEditor({ draft, buildings, inSectorCount, picking, onChange
           <b>1. כתובת / נקודת הנפילה</b>
           <div className="editor-search">
             <SearchBar
-              buildings={buildings}
+              buildings={searchBuildings ?? buildings}
               placeholder="חיפוש כתובת בחולון (למשל סוקולוב 45)"
               onSelect={(b) =>
                 set({

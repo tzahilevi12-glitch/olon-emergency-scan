@@ -79,7 +79,8 @@ export function parseGeoJSON(text: string, source = "geojson"): BuildingInput[] 
     const street = clean(p["addr:street:he"]) ?? clean(p["addr:street"]) ?? clean(p["street"]);
     const houseNumber = clean(p["addr:housenumber"]) ?? clean(p["housenumber"]);
     const isBuilding = p.building !== undefined && p.building !== "no";
-    if (!isBuilding && !houseNumber) return; // נקודות שאינן מבנה וללא כתובת – לא רלוונטי
+    const isStreetCenter = p.street_center === true && !!street; // נקודת מרכז רחוב (לחיפוש בלבד)
+    if (!isBuilding && !houseNumber && !isStreetCenter) return; // נקודות שאינן מבנה וללא כתובת – לא רלוונטי
     const c = centroid(f.geometry);
     if (!c) return;
     const [lng, lat] = c;
@@ -95,7 +96,7 @@ export function parseGeoJSON(text: string, source = "geojson"): BuildingInput[] 
       name: clean(p["name:he"]) ?? clean(p["name"]),
       levels: Number.isFinite(levels) ? levels : null,
       nearLabel: null,
-      source,
+      source: p["source"] === "streets2026" ? "streets2026" : source,
     });
   });
   return dedupe(out);
