@@ -17,8 +17,28 @@ export const hasAddress = (b: Building) => !!(b.street && b.houseNumber);
 /** נקודת "מרכז רחוב" – רחוב ללא מספרי בתים ממופים (לחיפוש ולפתיחת זירה בלבד) */
 export const isStreetCenter = (b: Pick<Building, "id">) => b.id.startsWith("street-center/");
 
+/**
+ * מספר סידורי (#1, #2…) למבנים ללא מספר בית שבגזרות הסריקה – כדי שיהיה קל לזהות אותם במפה וברשימות.
+ * הסדר יציב: לפי הכתובת הקרובה ואז ממערב למזרח / מצפון לדרום.
+ */
+let noAddrSerials = new Map<string, number>();
+export function computeNoAddrSerials(buildings: Building[], sectorIds: Set<string>): Map<string, number> {
+  const list = buildings.filter((b) => sectorIds.has(b.id) && !b.houseNumber && !isStreetCenter(b));
+  list.sort(
+    (a, c) => (a.nearLabel ?? "").localeCompare(c.nearLabel ?? "", "he") || c.lat - a.lat || a.lng - c.lng || a.id.localeCompare(c.id)
+  );
+  noAddrSerials = new Map(list.map((b, i) => [b.id, i + 1]));
+  return noAddrSerials;
+}
+export const noAddrSerial = (b: Pick<Building, "id">) => noAddrSerials.get(b.id) ?? null;
+
 export function addressLabel(b: Building): string {
   if (isStreetCenter(b)) return `${b.street} (מרכז הרחוב)`;
+  if (!b.houseNumber && noAddrSerials.has(b.id)) {
+    const n = noAddrSerials.get(b.id);
+    if (b.street) return `#${n} · ${b.street} (ללא מספר)`;
+    return b.nearLabel ? `#${n} · מבנה סמוך ל${b.nearLabel}` : `#${n} · מבנה ללא כתובת`;
+  }
   if (b.street && b.houseNumber) return `${b.street} ${b.houseNumber}`;
   if (b.street) return `${b.street} (ללא מספר)`;
   if (b.nearLabel) return `מבנה סמוך ל${b.nearLabel}`;

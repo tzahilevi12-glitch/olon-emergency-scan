@@ -66,6 +66,12 @@ export function BuildingSheet({ building: b, profile, scenes, status, onClose, o
       <div className="sheet-head">
         <div>
           <h3 className="bs-addr">{addressLabel(b)}</h3>
+          {scenes.length > 0 && (
+            <div className={`bs-status-chip cs-${cur ?? "NONE"}`}>
+              {STATUS_META[cur ?? "NONE"].emoji} {cur === "CLEAR" ? "✓ " : cur === "DAMAGE" ? "! " : ""}
+              {STATUS_META[cur ?? "NONE"].label}
+            </div>
+          )}
           {myPos && <div className="bs-dist">📍 {fmtDist(distanceM(myPos.lat, myPos.lng, b.lat, b.lng))} ממך</div>}
           <div className="muted small">
             {b.name && <span>{b.name} · </span>}

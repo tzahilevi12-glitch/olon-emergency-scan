@@ -20,7 +20,7 @@ import {
   applyOptimistic, confirmStatus, revertOptimistic, setBuildingsChangedHandler, startSync, statusKey, stopSync, syncNow,
   upsertScene, useSync,
 } from "./store";
-import { addressLabel, fmtTime, isStreetCenter, nearestAddressed, sectorMembers } from "./geo";
+import { addressLabel, computeNoAddrSerials, fmtTime, isStreetCenter, nearestAddressed, sectorMembers } from "./geo";
 import { computeStats, sceneStatus, unionMembers, useOps } from "./ops";
 import { buildCommanderSummary, buildStatusMessage, copyText } from "./whatsapp";
 import { MiniTimer, SceneTimer, fmtDur, sceneTimes } from "./timer";
@@ -83,6 +83,8 @@ export function App() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const sync = useSync();
   const ops = useOps(buildings, sync.scenes, sync.statuses);
+  // מספור #1, #2… למבנים ללא מספר בית בגזרות (משמש את המפה, הרשימות והחלונית)
+  const noAddrSerials = useMemo(() => computeNoAddrSerials(buildings, ops.sectorIds), [buildings, ops.sectorIds]);
   const [scope, setScope] = useState<string>(() => localStorage.getItem(LS.scope) ?? "all");
   // מובייל: לשונית פעילה בסרגל הניווט התחתון
   const [mtab, setMtab] = useState<MTab>("map");
@@ -866,6 +868,7 @@ export function App() {
             scenes={ops.scenes}
             focusSceneId={openSceneId ?? scopeScene?.id ?? null}
             inSceneIds={ops.sectorIds}
+            serials={noAddrSerials}
             statusById={ops.statusById}
             baseLayer={baseLayer}
             showLabelsOverlay={labelsOverlay}

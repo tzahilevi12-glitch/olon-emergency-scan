@@ -39,6 +39,7 @@ interface Props {
   scenes: Scene[];
   focusSceneId: string | null;
   inSceneIds: Set<string>; // כל המבנים שבגזרות הסריקה
+  serials?: Map<string, number>; // #1, #2… למבנים ללא מספר בית בגזרות
   statusById: Map<string, StatusRow>;
   baseLayer: BaseLayer;
   showLabelsOverlay: boolean;
@@ -51,7 +52,9 @@ interface Props {
   onGpsError(msg: string): void;
 }
 
-const LABEL_ZOOM = 17;
+const LABEL_ZOOM = 16; // מזום זה: מספר בית קבוע על כל מבנה בגזרת הסריקה
+const OUT_LABEL_ZOOM = 18; // מבנים מחוץ לגזרות – מספר בית רק בזום קרוב
+const ALL_LABELS_ZOOM = 19; // מזום זה – תווית לכל מבנה בגזרה גם אם יש חפיפה
 const STREET_LABEL_ZOOM = 17;
 const MAX_LABELS = 900;
 
@@ -200,7 +203,8 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     const visible: Building[] = [];
     for (const b of p.buildings) if (bounds.contains([b.lat, b.lng])) visible.push(b);
 
-    const useLabels = zoom >= LABEL_ZOOM && visible.length <= MAX_LABELS;
+    const visibleIn = visible.reduce((n, b) => n + (p.inSceneIds.has(b.id) ? 1 : 0), 0);
+    const useLabels = zoom >= LABEL_ZOOM && visibleIn <= MAX_LABELS;
     const dotStyle = (st: StatusRow | undefined, inScene: boolean): L.CircleMarkerOptions => {
       const color = st?.status === "DAMAGE" ? "#ef4444" : st?.status === "CLEAR" ? "#22c55e" : inScene ? "#facc15" : "#9ca3af";
       const strong = !!st?.status || inScene;
@@ -219,11 +223,12 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
       const rank = (b: Building) => {
         if (!p.inSceneIds.has(b.id)) return 3;
         const st = p.statusById.get(b.id)?.status;
-        return st === "DAMAGE" ? 0 : st ? 1 : 2;
+        // עדיפות לתווית: נפילה ודאית, ממתין לסריקה, נסרק
+        return st === "DAMAGE" ? 0 : st === "CLEAR" ? 2 : 1;
       };
       visible.sort((a, b) => rank(a) - rank(b));
       const placedPills: L.Point[] = [];
-      const occupied = (pt: L.Point) => placedPills.some((q) => Math.abs(q.x - pt.x) < 26 && Math.abs(q.y - pt.y) < 20);
+      const occupied = (pt: L.Point) => placedPills.some((q) => Math.abs(q.x - pt.x) < 30 && Math.abs(q.y - pt.y) < 22);
       const take = (pt: L.Point) => placedPills.push(pt);
 
       for (const b of visible) {
@@ -231,7 +236,8 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
         const st = inScene ? p.statusById.get(b.id) : undefined;
         const important = inScene;
         const pt = map.latLngToContainerPoint([b.lat, b.lng]);
-        const pill = important || (zoom >= 18 && !!b.houseNumber && !occupied(pt));
+        // בגזרה: תווית קבועה עם מספר הבית; בזום בינוני – רק במקום פנוי (השאר נקודה צבעונית לחיצה)
+        const pill = important ? zoom >= ALL_LABELS_ZOOM || st?.status === "DAMAGE" || !occupied(pt) : (zoom >= OUT_LABEL_ZOOM && !!b.houseNumber && !occupied(pt) && visible.length <= MAX_LABELS);
         if (!pill) {
           const m = L.circleMarker([b.lat, b.lng], dotStyle(st, inScene));
           m.on("click", () => propsRef.current.onBuildingClick(b));
@@ -246,11 +252,15 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
           b.houseNumber ? "" : "bm-noaddr",
           st?.pending ? "bm-pending" : "",
         ].join(" ");
-        const text = b.houseNumber ? esc(b.houseNumber) : "";
+        // מספר הבית (או #n למבנה ללא מספר) + ✓ נסרק / ! נפילה ודאית
+        const serial = !b.houseNumber && inScene ? p.serials?.get(b.id) : undefined;
+        const mark = st?.status === "CLEAR" ? `<i class="bm-mk">✓</i>` : st?.status === "DAMAGE" ? `<i class="bm-mk">!</i>` : "";
+        const text = b.houseNumber ? esc(b.houseNumber) + mark : serial ? `#${serial}${mark}` : mark;
+        const cls2 = serial ? cls.replace("bm-noaddr", "bm-serial") : cls;
         const marker = L.marker([b.lat, b.lng], {
-          icon: L.divIcon({ className: "bm-wrap", html: `<div class="${cls}">${text}</div>`, iconSize: [0, 0] }),
+          icon: L.divIcon({ className: "bm-wrap", html: `<div class="${cls2}">${text}</div>`, iconSize: [0, 0] }),
           keyboard: false,
-          title: addressLabel(b),
+          title: `${addressLabel(b)}${inScene ? " · " + (st?.status === "CLEAR" ? "נסרק - אין נפילה" : st?.status === "DAMAGE" ? "נפילה ודאית" : "ממתין לסריקה") : ""}`,
           zIndexOffset: st?.status === "DAMAGE" ? 1000 : inScene ? 500 : 0,
         });
         marker.on("click", () => propsRef.current.onBuildingClick(b));
@@ -324,7 +334,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(renderBuildings);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.buildings, props.statusById, props.inSceneIds]);
+  }, [props.buildings, props.statusById, props.inSceneIds, props.serials]);
 
   /* ---------- זירות / מוקדי נפילה ---------- */
   const drawSector = (group: L.LayerGroup, sec: DraftSector, style: { color: string; active: boolean }) => {
