@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Building, HistoryEvent, Profile, Scene, Status, StatusRow } from "./types";
 import { STATUS_META } from "./types";
-import { addressLabel, distanceM, fmtDist, fmtTime, navUrl, timeAgo } from "./geo";
+import { addressLabel, distanceM, fmtDist, fmtTime, timeAgo } from "./geo";
 import { fetchHistory } from "./api";
 
 interface Props {
@@ -92,9 +92,6 @@ export function BuildingSheet({ building: b, profile, scenes, status, onClose, o
               💥 פתיחת זירת נפילה בכתובת זו
             </button>
           )}
-          <a className="btn btn-ghost" href={navUrl(b.lat, b.lng)} target="_blank" rel="noreferrer">
-            🧭 ניווט (Waze)
-          </a>
         </div>
       ) : (
         <div className="sheet-body">
@@ -135,9 +132,6 @@ export function BuildingSheet({ building: b, profile, scenes, status, onClose, o
                 <button className="btn btn-ghost btn-sm" onClick={() => setShowHistory((v) => !v)}>
                   🕓 היסטוריה
                 </button>
-                <a className="btn btn-ghost btn-sm" href={navUrl(b.lat, b.lng)} target="_blank" rel="noreferrer">
-                  🧭 ניווט
-                </a>
               </div>
             </>
           ) : (

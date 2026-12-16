@@ -404,12 +404,6 @@ code { background: #e2e8f0; color: #0f172a; padding: 0 4px; border-radius: 4px; 
 .force-alert span, .force-info span { font-size: 28px; line-height: 1; }
 .force-alert b { color: #991b1b; font-size: 1.1rem; }
 .assign-form { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-.agencies { display: flex; flex-direction: column; gap: 6px; }
-.agency { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 12px; background: #f8fafc; border-right: 5px solid #cbd5e1; }
-.agency.ag-EN_ROUTE { border-right-color: #f59e0b; background: #fffbeb; }
-.agency.ag-ON_SCENE { border-right-color: #16a34a; background: #f0fdf4; }
-.agency-name { width: 82px; font-weight: 700; flex-shrink: 0; }
-.agency .seg { flex: 1; margin: 0; }
 .tiny-seg button { min-height: 38px; font-size: 0.82rem; }
 .wrap-seg { flex-wrap: wrap; }
 .wrap-seg button { min-width: 60px; }
@@ -460,10 +454,6 @@ code { background: #e2e8f0; color: #0f172a; padding: 0 4px; border-radius: 4px; 
 .fall-force { font-weight: 600; font-size: 0.9rem; }
 .fall-force.hot { color: #b91c1c; font-weight: 800; }
 .fall-clear { color: #15803d; font-weight: 700; font-size: 0.85rem; }
-.agency-chips { display: flex; flex-wrap: wrap; gap: 4px; }
-.ag-chip { font-size: 0.72rem; border-radius: 8px; padding: 1px 6px; background: #f1f5f9; color: #64748b; }
-.ag-chip.ag-EN_ROUTE { background: #fef3c7; color: #92400e; font-weight: 700; }
-.ag-chip.ag-ON_SCENE { background: #dcfce7; color: #166534; font-weight: 700; }
 .mini-progress { display: flex; height: 6px; background: #fde68a; border-radius: 3px; overflow: hidden; }
 .mini-progress span { height: 100%; }
 .c2-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -519,7 +509,7 @@ code { background: #1e293b; color: #e2e8f0; }
 .seg, .c2-tabs { background: #0b1222; border: 1px solid var(--tac-line); }
 .seg button, .c2-tabs button { color: var(--tac-muted); }
 .seg button.on, .c2-tabs button.on { background: var(--tac-card2); color: #fff; box-shadow: inset 0 -2px 0 var(--tac-accent); }
-.cur-status, .force-box, .agency, .lrow, .picked, .ag-chip { background: var(--tac-card2); color: var(--tac-text); }
+.cur-status, .force-box, .lrow, .picked { background: var(--tac-card2); color: var(--tac-text); }
 .street-group, .fall-row, .street-row, .damage-row, .progress-card, .scene-item, .street-pick {
   background: var(--tac-card); color: var(--tac-text); border-color: var(--tac-line); box-shadow: none;
 }
@@ -530,10 +520,6 @@ code { background: #1e293b; color: #e2e8f0; }
 .force-box.fs-NONE { background: #2a0f14; }
 .force-box.fs-ASSIGNED { background: #2a1a08; border: 1px solid #b45309; }
 .force-box.fs-ARRIVED { background: #0c2033; border: 1px solid #0369a1; }
-.agency.ag-EN_ROUTE { background: #2a1d07; }
-.agency.ag-ON_SCENE { background: #0d2218; }
-.ag-chip.ag-EN_ROUTE { background: #3a2a07; color: #fcd34d; }
-.ag-chip.ag-ON_SCENE { background: #0f2e1d; color: #86efac; }
 .clear-banner { background: #0d2218; color: #bbf7d0; border-color: #22c55e; box-shadow: 0 0 16px #22c55e33; }
 .sector-count, .picked { background: #0c2033; color: #7dd3fc; }
 .sector-count.warn, .alert.warn-soft { background: #2a1d07; color: #fcd34d; }
@@ -1053,3 +1039,19 @@ html, body { overflow-x: hidden; max-width: 100%; }
 .bs-status-chip.cs-NONE, .bs-status-chip.cs-SCANNING { color: #fde047; border-color: #f59e0b; background: #f59e0b22; }
 .bs-status-chip.cs-CLEAR { color: #86efac; border-color: #22c55e; background: #22c55e22; }
 .bs-status-chip.cs-DAMAGE { color: #fecaca; border-color: #ef4444; background: #ef444433; }
+
+/* ---- ניקוי מובייל: מונה סריקה בבר, כפתורים צפים קומפקטיים, מגירה לאגודל ---- */
+input, textarea, select { font-size: 16px; } /* מניעת זום אוטומטי ב-iOS */
+.m-timer-row { display: flex; align-items: center; justify-content: center; gap: 6px; }
+.m-count { font-size: 0.72rem; font-weight: 900; padding: 1px 7px; border-radius: 999px; background: #f59e0b; color: #1a1200; direction: ltr; }
+.m-count.done { background: #22c55e; color: #052e16; }
+.app.mobile .map-fabs { bottom: 10px; gap: 6px; }
+.app.mobile .fab { width: 52px; height: 50px; border-radius: 14px; font-size: 20px; }
+.app.mobile .fab small { font-size: 0.58rem; margin-top: 2px; }
+.fab-scene { background: #1e293b !important; color: #fde68a !important; border: 2px solid #f59e0b !important; }
+.app.mobile .sheet { max-height: 78dvh; overflow-y: auto; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+.app.mobile .sheet .two-btns { gap: 12px; }
+.app.mobile .sheet .big-btn { min-height: 64px; }
+.app.mobile .sheet .btn, .app.mobile .sheet .btn-sm { min-height: 48px; font-size: 0.95rem; padding: 6px 14px; }
+.app.mobile .sheet .small-actions { gap: 10px; }
+.app.mobile .bs-addr { font-size: 1.6rem; line-height: 1.2; }

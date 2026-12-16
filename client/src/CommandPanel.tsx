@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { Building, Scene, StatusRow, Team } from "./types";
-import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT, STATUS_META, hotLabel } from "./types";
+import { CLEARANCE_TEXT, STATUS_META, hotLabel } from "./types";
 import { addressLabel, fmtTime, sortByAddress, timeAgo } from "./geo";
 import { computeStats, streetProgress, unionMembers, type Member, type Ops } from "./ops";
 import { reporterLine } from "./BuildingSheet";
@@ -181,13 +181,6 @@ export function CommandPanel(p: Props) {
                   <div className={`fall-force ${hot ? "hot" : ""}`}>
                     {hot ? `⚠️ ${hotLabel(s)}` : `🚓 ${forceLabel(s)}`}
                     {s.forceMembers && !hot ? <small> ({s.forceMembers})</small> : null}
-                  </div>
-                  <div className="agency-chips">
-                    {AGENCIES.map((a) => (
-                      <span key={a.key} className={`ag-chip ag-${s[a.key]}`}>
-                        {a.icon} {a.label}: {AGENCY_STATUS[s[a.key]].short}
-                      </span>
-                    ))}
                   </div>
                   {s.clearedAt && (
                     <div className="fall-clear">

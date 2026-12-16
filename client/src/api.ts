@@ -1,5 +1,5 @@
 import type {
-  AgencyKey, AgencyStatus, Building, HistoryEvent, Profile, Scene, SceneLogEvent, SimDamage, SimState, Status, StatusRow, Team,
+  Building, HistoryEvent, Profile, Scene, SceneLogEvent, SimDamage, SimState, Status, StatusRow, Team,
 } from "./types";
 
 export class ApiError extends Error {
@@ -111,8 +111,6 @@ export const setForce = (
   body: { action: "assign" | "arrive" | "clear"; unit?: string; team?: string; members?: string; arrived?: boolean }
 ) => post<Scene>(`/api/scenes/${e(id)}/force`, { ...body, actor });
 
-export const setAgency = (actor: Profile, id: string, agency: AgencyKey, status: AgencyStatus) =>
-  post<Scene>(`/api/scenes/${e(id)}/agency`, { agency, status, actor });
 
 export const setClearance = (actor: Profile, id: string, cleared: boolean) =>
   post<Scene>(`/api/scenes/${e(id)}/clearance`, { cleared, actor });

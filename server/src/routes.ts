@@ -1,6 +1,6 @@
 import { Router, type Request, type Response, type NextFunction } from "express";
 import express from "express";
-import { AgencyStatus, ScanStatus } from "@prisma/client";
+import { ScanStatus } from "@prisma/client";
 import { prisma } from "./db.js";
 import { getBuildingsPayload, importBuildings } from "./buildings.js";
 import { parseAddressFile } from "./addressParser.js";
@@ -15,9 +15,6 @@ export const api = Router();
 
 export const RADII = [100, 200, 300, 500] as const;
 export const DAMAGE_TAGS = ["הדף / זכוכיות", "רסיסים", "פגיעה במבנה", "לכודים / נפגעים", "דליפת גז / חשמל"];
-export const AGENCIES = { eod: "חבלן", mda: "מד\"א", fire: "כב\"ה", city: "עירייה" } as const;
-type AgencyKey = keyof typeof AGENCIES;
-const AGENCY_STATUS_LABEL: Record<AgencyStatus, string> = { NOT_CALLED: "לא זומן", EN_ROUTE: "זומן – בדרך", ON_SCENE: "במקום" };
 /** סטטוס "בסריקה" נחשב תפוס לצוות אחר רק אם עודכן בטווח הזמן הזה */
 const SCANNING_LOCK_MS = 20 * 60 * 1000;
 const MIN_RADIUS = 20;
@@ -222,7 +219,7 @@ api.post("/shift-code", h(async (req, res) => {
 }));
 
 api.get("/config", (_req, res) => {
-  res.json({ radii: RADII, damageTags: DAMAGE_TAGS, agencies: AGENCIES, importProtected: !!process.env.ADMIN_TOKEN });
+  res.json({ radii: RADII, damageTags: DAMAGE_TAGS, importProtected: !!process.env.ADMIN_TOKEN });
 });
 
 /* ---------- בניינים ---------- */
@@ -263,7 +260,7 @@ const sceneSelect = {
   id: true, name: true, address: true, centerLat: true, centerLng: true, radius: true, streets: true,
   createdBy: true, team: true, createdAt: true, updatedAt: true, closedAt: true,
   forceStatus: true, forceUnit: true, forceTeam: true, forceMembers: true, forceBy: true, forceUpdatedAt: true,
-  eod: true, mda: true, fire: true, city: true, clearedAt: true, clearedBy: true,
+  clearedAt: true, clearedBy: true,
   forceArrivedAt: true, completedAt: true,
   isDrill: true, simDamage: true, simBuildingId: true,
 } as const;
@@ -452,21 +449,6 @@ api.post("/scenes/:id/force", h(async (req, res) => {
     select: sceneSelect,
   });
   await logScene(id, "force", text, actor);
-  broadcast("change", { sceneId: id });
-  res.json(scene);
-}));
-
-/** זימון גורמים: חבלן / מד"א / כב"ה / עירייה */
-api.post("/scenes/:id/agency", h(async (req, res) => {
-  const id = String(req.params.id);
-  const actor = requireActor(req.body);
-  const agency = req.body?.agency as AgencyKey;
-  const status = req.body?.status as AgencyStatus;
-  if (!(agency in AGENCIES)) throw new HttpError(400, "גורם לא תקין");
-  if (!Object.values(AgencyStatus).includes(status)) throw new HttpError(400, "סטטוס לא תקין");
-  await getOpenScene(id);
-  const scene = await prisma.scene.update({ where: { id }, data: { [agency]: status }, select: sceneSelect });
-  await logScene(id, "agency", `${AGENCIES[agency]}: ${AGENCY_STATUS_LABEL[status]}`, actor);
   broadcast("change", { sceneId: id });
   res.json(scene);
 }));

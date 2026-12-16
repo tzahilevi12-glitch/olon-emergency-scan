@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import type { AgencyKey, AgencyStatus, Profile, Scene, SceneLogEvent, SimDamage, Team } from "./types";
-import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT, SIM_DAMAGE, awaitingReplacement } from "./types";
-import { fmtTime, navUrl, timeAgo } from "./geo";
+import type { Profile, Scene, SceneLogEvent, SimDamage, Team } from "./types";
+import { CLEARANCE_TEXT, SIM_DAMAGE, awaitingReplacement } from "./types";
+import { fmtTime, timeAgo } from "./geo";
 import { fetchSceneLog } from "./api";
 import type { Stats } from "./ops";
 import { SceneTimer } from "./timer";
@@ -16,7 +16,6 @@ interface Props {
   onAssign(f: { unit: string; team: string; members: string; arrived: boolean }): Promise<void>;
   onCommanderArrived(): Promise<void>;
   onClearForce(): Promise<void>;
-  onAgency(key: AgencyKey, status: AgencyStatus): Promise<void>;
   onClearance(cleared: boolean): Promise<void>;
   onEdit(): void;
   onCloseScene(): Promise<void>;
@@ -217,32 +216,6 @@ export function FallCard(p: Props) {
           )}
         </section>
 
-        {/* זימון גורמים */}
-        <section>
-          <b>זימון גורמים</b>
-          <div className="agencies">
-            {AGENCIES.map((a) => (
-              <div key={a.key} className={`agency ag-${s[a.key]}`}>
-                <div className="agency-name">
-                  {a.icon} {a.label}
-                </div>
-                <div className="seg tiny-seg">
-                  {(Object.keys(AGENCY_STATUS) as AgencyStatus[]).map((st) => (
-                    <button
-                      key={st}
-                      className={s[a.key] === st ? "on" : ""}
-                      disabled={busy}
-                      onClick={() => s[a.key] !== st && run(() => p.onAgency(a.key, st))}
-                    >
-                      {AGENCY_STATUS[st].short}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
         {/* התקדמות סריקה */}
         <button className="progress-card" onClick={p.onShowTasks}>
           <div>
@@ -275,9 +248,6 @@ export function FallCard(p: Props) {
         )}
 
         <div className="row-btns">
-          <a className="btn btn-ghost" href={navUrl(s.centerLat, s.centerLng)} target="_blank" rel="noreferrer">
-            🧭 ניווט למוקד
-          </a>
           <button className="btn btn-ghost" onClick={() => setShowLog((v) => !v)}>
             🕓 יומן מוקד
           </button>

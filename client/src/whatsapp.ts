@@ -1,5 +1,5 @@
 import type { Building, Scene, StatusRow } from "./types";
-import { AGENCIES, AGENCY_STATUS, CLEARANCE_TEXT, awaitingReplacement } from "./types";
+import { CLEARANCE_TEXT, awaitingReplacement } from "./types";
 import { addressLabel, fmtDateTime, fmtTime, mapsUrl, sortByAddress } from "./geo";
 import { computeStats, streetProgress, type Member } from "./ops";
 import { reporterLine } from "./BuildingSheet";
@@ -44,8 +44,6 @@ export function buildCommanderSummary(opts: {
       L.push(
         `🚓 כוח ${s.forceStatus === "ARRIVED" ? "במקום" : "בדרך"}: ${[s.forceUnit, s.forceTeam && `ציוות ${s.forceTeam}`, s.forceMembers].filter(Boolean).join(" · ")}`
       );
-    const called = AGENCIES.filter((a) => s[a.key] !== "NOT_CALLED");
-    L.push(`📞 גורמים: ${called.length ? called.map((a) => `${a.label} – ${AGENCY_STATUS[s[a.key]].short}`).join(" | ") : "לא זומנו גורמים"}`);
     const tt = timesText(s);
     L.push(tt.arrival);
     L.push(tt.total);
@@ -74,7 +72,7 @@ export function buildCommanderSummary(opts: {
   return L.join("\n");
 }
 
-/** סטטוס נפילה לוואטסאפ – הודעה קצרה ומעוצבת: מוקדים, הגעת כוח, גורמים ואישור חבלן */
+/** סטטוס נפילה לוואטסאפ – הודעה קצרה ומעוצבת: מוקדים, הגעת כוח ואישור חבלן */
 export function buildStatusMessage(opts: {
   scenes: Scene[];
   membersOf(sceneId: string): Member[];
@@ -99,7 +97,6 @@ export function buildStatusMessage(opts: {
           : `🚓 ⚠️ *טרם הגיע כוח* – ${tt.arrival.replace("⏱️ ", "")}`
         : `🚓 ${s.forceStatus === "ARRIVED" ? "במקום" : "בדרך"}: ${[s.forceUnit, s.forceTeam && `ציוות ${s.forceTeam}`].filter(Boolean).join(" · ")}${s.forceArrivedAt ? ` | ${tt.arrival.replace("⏱️ ", "")}` : ""}`
     );
-    L.push(`💣 ${AGENCIES.map((a) => `${a.label}: ${AGENCY_STATUS[s[a.key]].short}`).join(" | ")}`);
     L.push(`📊 נסרקו ${stats.scanned}/${stats.total} (${stats.pct}%)${stats.damage ? ` | 🔴 נפילה ודאית: ${stats.damage}` : ""}`);
     L.push(tt.total);
     L.push(s.clearedAt ? `✅ *${CLEARANCE_TEXT}* (${s.clearedBy} ${fmtTime(s.clearedAt)})` : `⏳ ממתין לאישור חבלן`);

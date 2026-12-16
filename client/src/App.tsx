@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AgencyKey, AgencyStatus, Building, Profile, Scene, Status, StatusRow } from "./types";
+import type { Building, Profile, Scene, Status, StatusRow } from "./types";
 import { SIM_BANNER, awaitingReplacement, hotLabel, profileLabel } from "./types";
 import { MapView, type BaseLayer, type DraftSector, type MapHandle } from "./MapView";
 import { SearchBar } from "./SearchBar";
@@ -13,7 +13,7 @@ import { MobileScanList } from "./MobileScanList";
 import { ShiftCodeBox } from "./ShiftCodeBox";
 import { ImportModal } from "./ImportModal";
 import {
-  ApiError, checkAuth, getToken, loginCommander, loginField, setAuthLostHandler, setToken, createScene, endAllShifts, endShift, fetchBuildings, fetchConfig, setAgency, setBuildingStatus, setClearance,
+  ApiError, checkAuth, getToken, loginCommander, loginField, setAuthLostHandler, setToken, createScene, endAllShifts, endShift, fetchBuildings, fetchConfig, setBuildingStatus, setClearance,
   setForce, setSimDamage, setSimulation, shiftHeartbeat, startShift, updateScene,
 } from "./api";
 import {
@@ -598,6 +598,8 @@ export function App() {
   const show3d = view3d && !picking;
   // הזירה שמוצגת בבר העליון במובייל
   const headScene: Scene | null = isCmd ? scopeScene ?? hot[0] ?? ops.scenes[0] ?? null : fieldScene;
+  // כפתור "🎯 לזירה": הזירה הנבחרת (מפקד) או הזירה של הצוות (שטח)
+  const focusScene: Scene | null = isCmd ? scopeScene : scopeScene ?? fieldScene;
   const pendingCount = stats.pending;
 
   /** בחירת היקף: כל העיר / זירה אחת */
@@ -702,7 +704,13 @@ export function App() {
               {headScene ? (
                 <button className={`m-timer ${headScene.forceStatus === "NONE" && !headScene.clearedAt ? "hot" : ""}`} onClick={() => openFall(headScene.id)}>
                   <span className="m-timer-addr">{headScene.isDrill ? "🧪" : "💥"} {headScene.address ?? headScene.name}</span>
-                  <MiniTimer scene={headScene} />
+                  <span className="m-timer-row">
+                    <MiniTimer scene={headScene} />
+                    {(() => {
+                      const st = sceneStats(headScene.id);
+                      return st.total ? <span className={`m-count ${st.pending ? "" : "done"}`} title="נסרקו מתוך מבני הגזרה">{st.scanned}/{st.total}</span> : null;
+                    })()}
+                  </span>
                 </button>
               ) : (
                 <span className="m-timer none">אין נפילה פעילה</span>
@@ -927,17 +935,17 @@ export function App() {
             <button className="fab fab-gps" onClick={() => { mapRef.current?.locate(); refreshPos(); }} title="המיקום שלי">
               📍<small>המיקום שלי</small>
             </button>
-            {ops.scenes.length > 0 && !mobile && (
+            {ops.scenes.length > 0 && (
               <button
-                className="fab"
+                className="fab fab-scene"
                 onClick={() =>
-                  scopeScene
-                    ? mapRef.current?.fitScene(scopeScene)
+                  focusScene
+                    ? mapRef.current?.fitScene(focusScene)
                     : mapRef.current?.fitPoints(ops.scenes.map((x) => ({ lat: x.centerLat, lng: x.centerLng })))
                 }
-                title="כל המוקדים"
+                title={focusScene ? "חזרה לזירה" : "כל המוקדים"}
               >
-                🎯<small>מוקדים</small>
+                🎯<small>{focusScene ? "לזירה" : "מוקדים"}</small>
               </button>
             )}
           </div>
@@ -1224,7 +1232,6 @@ export function App() {
           onCommanderArrived={() => sceneAction(() => setForce(profile, openScene.id, { action: "arrive" }), "הכוח סומן במקום")}
           onAssign={(f) => sceneAction(() => setForce(profile, openScene.id, { action: "assign", ...f }), f.arrived ? "הכוח שויך למוקד" : "🚨 כוח שוגר למוקד")}
           onClearForce={() => sceneAction(() => setForce(profile, openScene.id, { action: "clear" }), "שיוך הכוח בוטל")}
-          onAgency={(k: AgencyKey, st: AgencyStatus) => sceneAction(() => setAgency(profile, openScene.id, k, st))}
           onClearance={(c) => sceneAction(() => setClearance(profile, openScene.id, c), c ? "✅ אישור חבלן הופץ לכל הכוחות" : "אישור החבלן בוטל")}
           onSimDamage={(lvl) => sceneAction(() => setSimDamage(profile, openScene.id, lvl), "🧪 רמת הנזק בהדמיה עודכנה")}
           onShow3d={() => {

@@ -101,7 +101,6 @@ export function timeAgo(iso: string): string {
   return `לפני ${h} ש' ${m % 60 ? `ו-${m % 60} ד'` : ""}`.trim();
 }
 
-export const navUrl = (lat: number, lng: number) => `https://waze.com/ul?ll=${lat},${lng}&navigate=yes`;
 export const mapsUrl = (lat: number, lng: number) => `https://maps.google.com/?q=${lat},${lng}`;
 
 /* ---------- גזרות סריקה ---------- */

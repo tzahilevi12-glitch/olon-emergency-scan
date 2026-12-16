@@ -1,7 +1,5 @@
 export type Status = "SCANNING" | "CLEAR" | "DAMAGE";
 export type ForceStatus = "NONE" | "ASSIGNED" | "ARRIVED";
-export type AgencyStatus = "NOT_CALLED" | "EN_ROUTE" | "ON_SCENE";
-export type AgencyKey = "eod" | "mda" | "fire" | "city";
 
 export interface Building {
   id: string;
@@ -34,10 +32,6 @@ export interface Scene {
   forceMembers: string | null;
   forceBy: string | null;
   forceUpdatedAt: string | null;
-  eod: AgencyStatus;
-  mda: AgencyStatus;
-  fire: AgencyStatus;
-  city: AgencyStatus;
   clearedAt: string | null;
   clearedBy: string | null;
   forceArrivedAt: string | null; // הגעת כוח ראשון
@@ -102,18 +96,6 @@ export type Profile =
 
 export const RADII = [100, 200, 300, 500] as const;
 export const DAMAGE_TAGS = ["הדף / זכוכיות", "רסיסים", "פגיעה במבנה", "לכודים / נפגעים", "דליפת גז / חשמל"];
-
-export const AGENCIES: { key: AgencyKey; label: string; icon: string }[] = [
-  { key: "eod", label: "חבלן", icon: "💣" },
-  { key: "mda", label: "מד\"א", icon: "🚑" },
-  { key: "fire", label: "כב\"ה", icon: "🚒" },
-  { key: "city", label: "עירייה", icon: "🏛️" },
-];
-export const AGENCY_STATUS: Record<AgencyStatus, { label: string; short: string }> = {
-  NOT_CALLED: { label: "לא זומן", short: "לא זומן" },
-  EN_ROUTE: { label: "זומן – בדרך", short: "בדרך" },
-  ON_SCENE: { label: "במקום", short: "במקום" },
-};
 
 /** מצב בניין בגזרה: NONE = ממתין לסריקה (צהוב) */
 export const STATUS_META: Record<Status | "NONE", { label: string; short: string; emoji: string; color: string }> = {
