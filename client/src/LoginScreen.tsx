@@ -44,7 +44,20 @@ export function LoginScreen({
   );
 
   return (
-    <div className="landing">
+    <div className={`landing landing-hero ${role ? "has-role" : ""}`}>
+      {/* תמונת הפתיחה: חצי מסך במחשב, באנר עליון בנייד */}
+      <div className="hero" aria-hidden>
+        <picture>
+          <source type="image/webp" srcSet="/assets/safe_scan_hero-900.webp 900w, /assets/safe_scan_hero.webp 1600w" sizes="(min-width: 1024px) 55vw, 100vw" />
+          <img className="hero-img" src="/assets/safe_scan_hero.jpg" alt="" decoding="async" fetchPriority="high" />
+        </picture>
+        <div className="hero-shade" />
+        {/* קו סריקה ופעימות מעל המכ"ם שבתמונה */}
+        <div className="hero-radar radar-pulse-point">
+          <div className="radar-sweep-element" />
+        </div>
+        <div className="hero-fall radar-pulse-point" />
+      </div>
       <div className="landing-inner">
         {notice && (
           <div className="shift-notice" role="alert">
@@ -54,7 +67,8 @@ export function LoginScreen({
         <header className="landing-title">
           <RadarBadge />
           <h1>סריקה בטוחה</h1>
-          <h2>מערכת שליטה · חולון</h2>
+          <h2>מערכת ניהול וסריקות חירום בשטח</h2>
+          <div className="landing-city">חולון</div>
         </header>
 
         {!role && (
