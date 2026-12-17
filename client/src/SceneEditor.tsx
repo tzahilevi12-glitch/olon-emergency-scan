@@ -97,10 +97,6 @@ export function SceneEditor({ draft, buildings, searchBuildings, inSectorCount, 
           ) : (
             <div className="muted small">טרם נבחרה נקודת נפילה</div>
           )}
-          <label>
-            כתובת לתצוגה
-            <input value={draft.address} onChange={(e) => set({ address: e.target.value })} placeholder="סוקולוב 45" />
-          </label>
         </section>
 
         {/* 2. גזרת סריקה */}
@@ -143,8 +139,8 @@ export function SceneEditor({ draft, buildings, searchBuildings, inSectorCount, 
           {draft.streets.length > 0 && (
             <div className="chips">
               {draft.streets.map((st) => (
-                <button key={st} className="chip on" onClick={() => toggleStreet(st)}>
-                  {st} ✕
+                <button key={st} className="chip on chip-street" onClick={() => toggleStreet(st)} aria-label={`הסר את ${st}`}>
+                  {st} <span className="chip-x" aria-hidden>✕</span>
                 </button>
               ))}
             </div>

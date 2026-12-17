@@ -18,7 +18,7 @@ async function getGeo(): Promise<Geo[]> {
 }
 
 /** מזהי המבנים בגזרת הזירה: רדיוס ∪ רחובות */
-export async function sectorBuildingIds(s: { centerLat: number; centerLng: number; radius: number | null; streets: string[] }) {
+export async function sectorBuildingIds(s: { centerLat: number; centerLng: number; radius: number | null; streets: string[]; extraBuildingIds?: string[] }) {
   const list = await getGeo();
   const streets = new Set(s.streets);
   const r = s.radius ?? 0;
@@ -27,6 +27,11 @@ export async function sectorBuildingIds(s: { centerLat: number; centerLng: numbe
     if (isStreetCenterId(b.id)) continue; // נקודת מרכז רחוב – לחיפוש בלבד, לא מבנה לסריקה
     if (b.street && streets.has(b.street)) out.push(b.id);
     else if (r > 0 && Math.abs(b.lat - s.centerLat) < 0.03 && distanceM(s.centerLat, s.centerLng, b.lat, b.lng) <= r) out.push(b.id);
+  }
+  // הרחבת שטח – מבנים שנוספו ע"י כוחות בשטח
+  if (s.extraBuildingIds?.length) {
+    const have = new Set(out);
+    for (const id of s.extraBuildingIds) if (!have.has(id)) out.push(id);
   }
   return out;
 }
@@ -49,7 +54,7 @@ export async function recomputeCompletion(sceneIds: string[]) {
   for (const id of sceneIds) {
     const s = await prisma.scene.findUnique({
       where: { id },
-      select: { id: true, centerLat: true, centerLng: true, radius: true, streets: true, createdAt: true, completedAt: true, clearedAt: true, closedAt: true },
+      select: { id: true, centerLat: true, centerLng: true, radius: true, streets: true, extraBuildingIds: true, createdAt: true, completedAt: true, clearedAt: true, closedAt: true },
     });
     if (!s || s.closedAt) continue;
     let done = !!s.clearedAt;

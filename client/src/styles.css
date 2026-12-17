@@ -44,12 +44,17 @@ code { background: #e2e8f0; color: #0f172a; padding: 0 4px; border-radius: 4px; 
 .search { position: relative; flex: 1; display: flex; align-items: center; }
 .search input {
   width: 100%; height: 44px; border-radius: 12px; border: 1px solid var(--line);
-  background: #fff; color: #0f172a; padding: 0 38px 0 36px; outline: none;
+  background: #fff; color: #0f172a; padding: 0 38px 0 42px; outline: none;
 }
 .search input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px #38bdf855; }
 .search input::-webkit-search-cancel-button { display: none; }
 .search-icon { position: absolute; right: 11px; font-size: 16px; pointer-events: none; }
-.search-clear { position: absolute; left: 4px; border: 0; background: transparent; color: #64748b; font-size: 18px; width: 34px; height: 34px; }
+.search-clear {
+  position: absolute; left: 6px; top: 7px; width: 30px; height: 30px; padding: 0;
+  border: 2px solid #fff; border-radius: 50%; background: #1e293b; color: #fff; font-size: 15px; font-weight: 900; line-height: 1;
+  display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 4px #0006; cursor: pointer;
+}
+.search-clear:hover, .search-clear:focus-visible { background: #b91c1c; }
 .search-results {
   position: absolute; top: 48px; right: 0; left: 0; z-index: 2000; list-style: none; margin: 0; padding: 4px;
   background: #fff; color: #0f172a; border-radius: 12px; box-shadow: 0 10px 30px #0008; max-height: 60vh; overflow: auto;
@@ -1055,3 +1060,87 @@ input, textarea, select { font-size: 16px; } /* מניעת זום אוטומטי
 .app.mobile .sheet .btn, .app.mobile .sheet .btn-sm { min-height: 48px; font-size: 0.95rem; padding: 6px 14px; }
 .app.mobile .sheet .small-actions { gap: 10px; }
 .app.mobile .bs-addr { font-size: 1.6rem; line-height: 1.2; }
+
+/* ---- רדאר זיהוי נפילה במסך הכניסה ---- */
+.radar { width: clamp(104px, 30vw, 140px); aspect-ratio: 1; margin: 0 auto 4px; border-radius: 50%; position: relative;
+  box-shadow: 0 0 0 4px #22c55e22, 0 0 28px #22c55e55, inset 0 0 18px #000; }
+.radar::before, .radar::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid #22c55e88; animation: radarRing 2.6s ease-out infinite; }
+.radar::after { animation-delay: 1.3s; }
+.radar-svg { width: 100%; height: 100%; display: block; }
+.radar-sweep { transform-origin: 100px 100px; animation: radarSpin 2.8s linear infinite; }
+.radar-blip { animation: radarBlip 1.4s ease-in-out infinite; }
+.radar-ping { transform-origin: 138px 66px; animation: radarPing 1.4s ease-out infinite; }
+@keyframes radarSpin { to { transform: rotate(-360deg); } }
+@keyframes radarRing { from { transform: scale(1); opacity: 0.8; } to { transform: scale(1.45); opacity: 0; } }
+@keyframes radarBlip { 50% { opacity: 0.35; } }
+@keyframes radarPing { from { transform: scale(1); opacity: 1; } to { transform: scale(3.2); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .radar-sweep, .radar::before, .radar::after, .radar-ping, .radar-blip { animation: none; } }
+
+/* ---------- הרחבת שטח (דיווח כוח מחוץ לגזרה) ---------- */
+.bm.bm-ext { outline: 2px dashed #a78bfa; outline-offset: 1px; }
+.bm.bm-ext::before {
+  content: "+"; position: absolute; top: -9px; left: -9px; width: 15px; height: 15px; border-radius: 50%;
+  background: #7c3aed; color: #fff; font: 900 12px/15px system-ui, sans-serif; text-align: center;
+}
+.ext-badge {
+  display: inline-block; margin: 2px 0 4px; padding: 2px 10px; border-radius: 999px;
+  background: rgba(124, 58, 237, 0.18); border: 1px solid #8b5cf6; color: #ddd6fe; font-size: 13px; font-weight: 700;
+}
+.ext-note {
+  border: 1px dashed #8b5cf6; background: rgba(124, 58, 237, 0.12); color: #ede9fe;
+  border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; line-height: 1.5;
+}
+.ext-note b { color: #fff; }
+.ext-tag {
+  margin-inline-start: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700;
+  background: #7c3aed; color: #fff; vertical-align: middle;
+}
+.task-chip.is-ext { border-color: #8b5cf6 !important; }
+.ext-row { border-inline-start: 3px solid #8b5cf6 !important; }
+
+/* ---------- הוספת נפילה – זמין תמיד למפקד ---------- */
+.m-addfall {
+  flex: none; width: 50px; height: 44px; border-radius: 12px; border: 1px solid #fca5a5;
+  background: linear-gradient(180deg, #ef4444, #b91c1c); color: #fff; box-shadow: 0 0 10px #ef444466;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1; gap: 2px;
+}
+.m-addfall span { font-size: 16px; }
+.m-addfall small { font-size: 0.6rem; font-weight: 800; }
+.m-addfall:disabled { opacity: 0.45; }
+.top-addfall {
+  flex: none; white-space: nowrap; font-weight: 800; color: #fff; border: 1px solid #fca5a5;
+  background: linear-gradient(180deg, #ef4444, #b91c1c); box-shadow: 0 0 12px #ef444455; min-height: 44px; padding: 0 14px;
+}
+.top-addfall:disabled { opacity: 0.5; }
+
+/* רחוב שנבחר לגזרה – כפתור הסרה (✕) בניגודיות גבוהה */
+.chip.chip-street, .chip.chip-street:hover, .chip.chip-street:focus, .chip.chip-street:active {
+  background: #1d4ed8; border-color: #93c5fd; color: #fff; display: inline-flex; align-items: center; gap: 8px; padding-inline-end: 8px;
+}
+.chip-x {
+  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex: none;
+  border-radius: 50%; background: #b91c1c; color: #fff; border: 2px solid #fff; font-size: 12px; font-weight: 900; line-height: 1;
+}
+
+/* חיפוש בחלונית פתיחת נפילה: רשימת התוצאות מתחת לשדה (לא לצידו) */
+.editor-search .search { flex-wrap: wrap; align-items: flex-start; }
+.editor-search .search input { flex: 1 1 100%; }
+.editor-search .search-results { flex: 1 1 100%; }
+.editor-search .search-icon { top: 12px; }
+/* תוצאה מסומנת בחיפוש – ניגודיות גבוהה (במקום טקסט לבן על רקע תכלת) */
+.search-results li.hi, .search-results li:hover { background: #1e3a8a; color: #fff; outline: 1px solid #60a5fa; }
+.search-results li.hi small, .search-results li:hover small { color: #dbeafe; }
+.search .search-icon { z-index: 1; }
+.search input[type="search"] { padding-right: 38px !important; padding-left: 42px !important; }
+
+/* כפתורי סגירה (✕) בחלוניות – ניגודיות גבוהה במצב כהה */
+.sheet .icon-btn, .modal .icon-btn {
+  background: #1e293b; border: 2px solid #94a3b8; color: #fff; font-weight: 900;
+}
+.sheet .icon-btn:hover, .modal .icon-btn:hover, .sheet .icon-btn:focus-visible { background: #b91c1c; border-color: #fecaca; }
+/* טיימר "ממתין לכוח" בבר העליון – הבהוב אדום כהה במקום רקע ורוד בהיר */
+@keyframes hotchipDark { 50% { background: #7f1d1d; box-shadow: 0 0 12px #ef4444aa; } }
+.m-timer.hot { animation: hotchipDark 1s infinite; }
+.m-timer.hot .m-timer-addr { color: #fecaca; }
+.chip-hot, .chip-hot.on { animation: hotchipDark 1s infinite; color: #fecaca; border-color: var(--red); background: #3b0d0d; }
+.chip-hot.on { color: #fff; }

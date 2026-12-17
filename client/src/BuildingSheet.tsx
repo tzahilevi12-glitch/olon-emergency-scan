@@ -14,6 +14,8 @@ interface Props {
   onOpenSceneHere?(b: Building): void;
   myPos?: { lat: number; lng: number } | null; // מיקום המשתמש – להצגת המרחק
   initialFall?: boolean; // פתיחה ישירה במצב "נפילה ודאית" (מרשימת הסריקה)
+  isExt?: boolean; // המבנה נוסף לגזרה כהרחבת שטח
+  extendTarget?: Scene | null; // כוח בשטח: זירה שאליה יצורף דיווח מחוץ לגזרה
 }
 
 export const reporterLine = (s: { unit: string | null; team: string; reporter: string; partner: string | null }) =>
@@ -21,7 +23,7 @@ export const reporterLine = (s: { unit: string | null; team: string; reporter: s
     ? `מפקד ${s.reporter}`
     : `${s.unit ? s.unit + " · " : ""}ציוות ${s.team} · ${s.reporter}${s.partner ? ", " + s.partner : ""}`;
 
-export function BuildingSheet({ building: b, profile, scenes, status, onClose, onSetStatus, onOpenSceneHere, myPos, initialFall }: Props) {
+export function BuildingSheet({ building: b, profile, scenes, status, onClose, onSetStatus, onOpenSceneHere, myPos, initialFall, isExt, extendTarget }: Props) {
   const [fallMode, setFallMode] = useState(!!initialFall);
   const [note, setNote] = useState("");
   const [history, setHistory] = useState<HistoryEvent[] | null>(null);
@@ -66,6 +68,7 @@ export function BuildingSheet({ building: b, profile, scenes, status, onClose, o
       <div className="sheet-head">
         <div>
           <h3 className="bs-addr">{addressLabel(b)}</h3>
+          {isExt && <div className="ext-badge">➕ הרחבת שטח – דיווח כוח מחוץ לגזרה המקורית</div>}
           {scenes.length > 0 && (
             <div className={`bs-status-chip cs-${cur ?? "NONE"}`}>
               {STATUS_META[cur ?? "NONE"].emoji} {cur === "CLEAR" ? "✓ " : cur === "DAMAGE" ? "! " : ""}
@@ -84,7 +87,43 @@ export function BuildingSheet({ building: b, profile, scenes, status, onClose, o
         </button>
       </div>
 
-      {!scenes.length ? (
+      {!scenes.length && extendTarget ? (
+        <div className="sheet-body">
+          <div className="ext-note">
+            <b>➕ הרחבת סריקה – כתובת מחוץ לגזרה</b>
+            <div className="small">
+              הדיווח יתווסף לזירה <b>{extendTarget.address ?? extendTarget.name}</b> (
+              {fmtDist(distanceM(extendTarget.centerLat, extendTarget.centerLng, b.lat, b.lng))} מהמוקד) ויופיע מיד בחפ"ק כדיווח שטח.
+            </div>
+          </div>
+          {!fallMode ? (
+            <div className="two-btns">
+              <button disabled={busy} className="big-btn big-clear" onClick={() => act("CLEAR", {})}>
+                <span>🟢</span>נסרק - אין נפילה
+              </button>
+              <button disabled={busy} className="big-btn big-fall" onClick={() => setFallMode(true)}>
+                <span>🔴</span>נפילה ודאית
+              </button>
+            </div>
+          ) : (
+            <div className="damage-form">
+              <textarea
+                placeholder="הערה קצרה (לא חובה) – קומה, נפגעים, פרטים…"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                rows={2}
+                autoFocus
+              />
+              <button className="big-btn big-fall" disabled={busy} onClick={() => act("DAMAGE", { note: note.trim() || undefined })}>
+                <span>🔴</span>דווח נפילה ודאית
+              </button>
+              <button className="btn btn-ghost" onClick={() => setFallMode(false)}>
+                חזרה
+              </button>
+            </div>
+          )}
+        </div>
+      ) : !scenes.length ? (
         <div className="sheet-body">
           <div className="alert warn-soft">המבנה אינו בגזרת סריקה של אף זירה פעילה.</div>
           {profile.role === "commander" && onOpenSceneHere && (

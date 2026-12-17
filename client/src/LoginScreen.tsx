@@ -1,7 +1,8 @@
 import { useState } from "react";
+import { RadarBadge } from "./RadarBadge";
 import type { Profile } from "./types";
 
-/** מסך כניסה ראשי – העיר חולון · מערכת שליטה */
+/** מסך כניסה ראשי – סריקה בטוחה */
 export function LoginScreen({
   initial, onSave, onCancel, forcedRole, notice,
 }: {
@@ -51,9 +52,9 @@ export function LoginScreen({
           </div>
         )}
         <header className="landing-title">
-          <div className="landing-badge">🚨</div>
-          <h1>העיר חולון</h1>
-          <h2>מערכת שליטה</h2>
+          <RadarBadge />
+          <h1>סריקה בטוחה</h1>
+          <h2>מערכת שליטה · חולון</h2>
         </header>
 
         {!role && (

@@ -6,7 +6,7 @@ import { copyText } from "./whatsapp";
 function commanderLoginText(r: AdminResetResult) {
   const o = window.location.origin;
   return [
-    "🎖️ *פרטי כניסה – חפ\"ק מפקד כוח, חולון*",
+    "🎖️ *סריקה בטוחה – פרטי כניסה לחפ\"ק מפקד כוח*",
     "",
     `🔗 כניסת מפקד: ${o}/command`,
     r.commanderPin ? `🔐 קוד כניסה למפקדים: *${r.commanderPin}*` : "🔐 קוד הכניסה למפקדים: ללא שינוי",
@@ -32,7 +32,7 @@ export function AdminReset() {
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
-    document.title = "איפוס חירום – מנהל מערכת";
+    document.title = "איפוס חירום – סריקה בטוחה";
     // לא לאנדקס את העמוד
     const m = document.createElement("meta");
     m.name = "robots";

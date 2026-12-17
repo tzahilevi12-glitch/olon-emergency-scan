@@ -17,7 +17,7 @@ export function buildCommanderSummary(opts: {
   const { scenes, membersOf, statusOf } = opts;
   const L: string[] = [];
   if (opts.scenes.some((x) => x.isDrill)) L.push(`🧪 *תרגיל - סימולציה / אינו אירוע אמת*`);
-  L.push(`📋 *דוח התקדמות סריקות – חולון*`);
+  L.push(`📋 *סריקה בטוחה – דוח התקדמות סריקות*`);
   L.push(`🕒 נכון ל: ${fmtDateTime(Date.now())} · מפקד: ${opts.commander}`);
   L.push(`💥 מוקדי נפילה פעילים: ${scenes.length}`);
 
@@ -55,13 +55,21 @@ export function buildCommanderSummary(opts: {
     const damaged = list.filter(({ b }) => st(b.id)?.status === "DAMAGE").sort((a, b) => sortByAddress(a.b, b.b));
     if (damaged.length) {
       L.push(`🔴 *נפילה ודאית (${damaged.length}):*`);
-      damaged.forEach(({ b }, j) => {
+      damaged.forEach(({ b, ext }, j) => {
         const r = st(b.id)!;
-        L.push(`   ${j + 1}. *${addressLabel(b)}*${r.tags.length ? ` – ${r.tags.join(", ")}` : ""}`);
+        L.push(`   ${j + 1}. *${addressLabel(b)}*${ext ? " ➕(הרחבת שטח)" : ""}${r.tags.length ? ` – ${r.tags.join(", ")}` : ""}`);
         if (r.note) L.push(`      📝 ${r.note}`);
         L.push(`      👤 ${reporterLine(r)} · ${fmtTime(r.updatedAt)}`);
       });
     } else L.push(`✅ לא דווחה נפילה ודאית במבנים`);
+
+    const ext = list.filter((m) => m.ext);
+    if (ext.length)
+      L.push(
+        `➕ *הרחבת שטח – דיווחי כוחות מחוץ לגזרה (${ext.length}):* ${ext
+          .map(({ b }) => `${addressLabel(b)} ${st(b.id)?.status === "DAMAGE" ? "🔴" : st(b.id)?.status === "CLEAR" ? "🟢" : "🟡"}`)
+          .join(" · ")}`
+      );
 
     const pending = list.filter(({ b }) => !st(b.id)?.status).map((m) => m.b).sort(sortByAddress);
     if (pending.length) {
@@ -81,7 +89,7 @@ export function buildStatusMessage(opts: {
 }): string {
   const L: string[] = [];
   if (opts.scenes.some((x) => x.isDrill)) L.push(`🧪 *תרגיל - סימולציה / אינו אירוע אמת*`);
-  L.push(`🚨 *סטטוס נפילות – העיר חולון*`);
+  L.push(`🚨 *סריקה בטוחה – סטטוס נפילות*`);
   L.push(`🕒 ${fmtDateTime(Date.now())} | חפ"ק: ${opts.commander}`);
   const hot = opts.scenes.filter((s) => s.forceStatus === "NONE" && !s.clearedAt);
   L.push(`💥 מוקדים פעילים: *${opts.scenes.length}*${hot.length ? ` | ⚠️ ללא כוח: *${hot.length}*` : ""}`);

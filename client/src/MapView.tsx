@@ -39,6 +39,7 @@ interface Props {
   scenes: Scene[];
   focusSceneId: string | null;
   inSceneIds: Set<string>; // כל המבנים שבגזרות הסריקה
+  extIds?: Set<string>; // הרחבת שטח – נוספו ע"י כוחות בשטח
   serials?: Map<string, number>; // #1, #2… למבנים ללא מספר בית בגזרות
   statusById: Map<string, StatusRow>;
   baseLayer: BaseLayer;
@@ -251,6 +252,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
           inScene ? "bm-in" : "bm-out",
           b.houseNumber ? "" : "bm-noaddr",
           st?.pending ? "bm-pending" : "",
+          p.extIds?.has(b.id) ? "bm-ext" : "",
         ].join(" ");
         // מספר הבית (או #n למבנה ללא מספר) + ✓ נסרק / ! נפילה ודאית
         const serial = !b.houseNumber && inScene ? p.serials?.get(b.id) : undefined;
@@ -260,7 +262,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
         const marker = L.marker([b.lat, b.lng], {
           icon: L.divIcon({ className: "bm-wrap", html: `<div class="${cls2}">${text}</div>`, iconSize: [0, 0] }),
           keyboard: false,
-          title: `${addressLabel(b)}${inScene ? " · " + (st?.status === "CLEAR" ? "נסרק - אין נפילה" : st?.status === "DAMAGE" ? "נפילה ודאית" : "ממתין לסריקה") : ""}`,
+          title: `${addressLabel(b)}${p.extIds?.has(b.id) ? " · ➕ הרחבת שטח" : ""}${inScene ? " · " + (st?.status === "CLEAR" ? "נסרק - אין נפילה" : st?.status === "DAMAGE" ? "נפילה ודאית" : "ממתין לסריקה") : ""}`,
           zIndexOffset: st?.status === "DAMAGE" ? 1000 : inScene ? 500 : 0,
         });
         marker.on("click", () => propsRef.current.onBuildingClick(b));
@@ -334,7 +336,7 @@ export const MapView = forwardRef<MapHandle, Props>(function MapView(props, ref)
     cancelAnimationFrame(rafRef.current);
     rafRef.current = requestAnimationFrame(renderBuildings);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.buildings, props.statusById, props.inSceneIds, props.serials]);
+  }, [props.buildings, props.statusById, props.inSceneIds, props.extIds, props.serials]);
 
   /* ---------- זירות / מוקדי נפילה ---------- */
   const drawSector = (group: L.LayerGroup, sec: DraftSector, style: { color: string; active: boolean }) => {

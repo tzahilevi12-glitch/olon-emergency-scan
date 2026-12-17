@@ -356,8 +356,25 @@ export function App() {
       if (!profile) return false;
       const sceneIds = ops.buildingScenes.get(b.id) ?? [];
       if (!sceneIds.length) {
-        showToast("המבנה אינו בגזרת סריקה פעילה", "err");
-        return false;
+        // הרחבת שטח – דיווח על כתובת מחוץ לגזרה: השרת מצרף אותה לזירה של הכוח / הקרובה
+        if (!status || !ops.scenes.length) {
+          showToast("המבנה אינו בגזרת סריקה פעילה", "err");
+          return false;
+        }
+        try {
+          const rows = await setBuildingStatus(profile, b.id, {
+            sceneIds: [], extend: true, extendSceneId: fieldScene?.id, status, tags: extra?.tags, note: extra?.note,
+          });
+          confirmStatus(rows);
+          showToast(
+            status === "CLEAR" ? `➕🟢 הרחבת שטח: ${addressLabel(b)} – נסרק - אין נפילה` : `➕🔴 הרחבת שטח – נפילה ודאית דווחה לחפ"ק: ${addressLabel(b)}`,
+            "ok"
+          );
+          return true;
+        } catch (e) {
+          showToast(e instanceof ApiError ? e.message : "שגיאת תקשורת – הדיווח לא נשמר, נסה שוב", "err");
+          return false;
+        }
       }
       const prev = sceneIds.map((sceneId) => ({ sceneId, buildingId: b.id, row: sync.statuses.get(statusKey(sceneId, b.id)) }));
       const now = new Date().toISOString();
@@ -384,7 +401,7 @@ export function App() {
         return false;
       }
     },
-    [profile, ops.buildingScenes, sync.statuses, showToast]
+    [profile, ops.buildingScenes, ops.scenes, fieldScene?.id, sync.statuses, showToast]
   );
 
   /** קריאה לשרת שמחזירה זירה מעודכנת */
@@ -715,6 +732,12 @@ export function App() {
               ) : (
                 <span className="m-timer none">אין נפילה פעילה</span>
               )}
+              {isCmd && (
+                <button className="m-addfall" onClick={() => startDraft(null, null)} disabled={!!draft} title="הוספת נפילה חדשה לסריקה">
+                  <span>➕</span>
+                  <small>נפילה</small>
+                </button>
+              )}
               <button className="m-exit" onClick={isCmd ? commanderExit : fieldEndShift} title={isCmd ? "יציאה" : "סיום משמרת"}>
                 <span>{isCmd ? "🚪" : "🏁"}</span>
                 <small>{isCmd ? "יציאה" : "סיום"}</small>
@@ -731,6 +754,11 @@ export function App() {
           )}
           <div className="topbar-row">
             <SearchBar buildings={allBuildings} onSelect={(b) => selectBuilding(b, true)} />
+            {isCmd && (
+              <button className="btn top-addfall" onClick={() => startDraft(null, null)} disabled={!!draft}>
+                ➕ הוספת נפילה לסריקה
+              </button>
+            )}
             <button className="icon-btn menu-btn" onClick={() => setMenuOpen((v) => !v)} aria-label="תפריט">
               ☰
             </button>
@@ -876,6 +904,7 @@ export function App() {
             scenes={ops.scenes}
             focusSceneId={openSceneId ?? scopeScene?.id ?? null}
             inSceneIds={ops.sectorIds}
+            extIds={ops.extIds}
             serials={noAddrSerials}
             statusById={ops.statusById}
             baseLayer={baseLayer}
@@ -949,7 +978,7 @@ export function App() {
               </button>
             )}
           </div>
-          {mobile && isCmd && !draft && !show3d && (
+          {mobile && isCmd && !draft && (
             <button className="m-add-fall" onClick={() => startDraft(null, null)}>
               ➕ הגדרת נפילה וסריקה
             </button>
@@ -1219,6 +1248,15 @@ export function App() {
           myPos={myPos}
           initialFall={sheetFall}
           onOpenSceneHere={isCmd ? (b) => startDraft(b.lat, b.lng) : undefined}
+          isExt={ops.extIds.has(selected.id)}
+          extendTarget={
+            !isCmd && !selectedScenes.length && ops.scenes.length
+              ? fieldScene ??
+                [...ops.scenes].sort(
+                  (a, c) => distanceM(a.centerLat, a.centerLng, selected.lat, selected.lng) - distanceM(c.centerLat, c.centerLng, selected.lat, selected.lng)
+                )[0]
+              : null
+          }
         />
       )}
       {openScene && !draft && (

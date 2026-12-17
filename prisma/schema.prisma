@@ -37,6 +37,7 @@ model Scene {
   centerLng  Float
   radius     Int?      // גזרה לפי רדיוס (מטרים). null = ללא רדיוס
   streets    String[]  @default([]) // גזרה לפי רחובות
+  extraBuildingIds String[] @default([]) // הרחבת שטח – מבנים שנוספו ע"י כוחות בשטח
   createdBy  String
   team       String    // תפקיד / צוות הפותח
   createdAt  DateTime  @default(now())

@@ -119,7 +119,7 @@ export const fetchSceneLog = (id: string) => req<SceneLogEvent[]>(`/api/scenes/$
 
 export const setBuildingStatus = (
   actor: Profile, buildingId: string,
-  body: { sceneIds: string[]; status: Status | null; tags?: string[]; note?: string; force?: boolean }
+  body: { sceneIds: string[]; status: Status | null; tags?: string[]; note?: string; force?: boolean; extend?: boolean; extendSceneId?: string }
 ) => post<StatusRow[]>(`/api/buildings/${e(buildingId)}/status`, { ...body, actor });
 
 export const fetchHistory = (buildingId: string, sceneIds: string[]) =>

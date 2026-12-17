@@ -9,7 +9,7 @@ import { fmtTime } from "./geo";
 export function shiftInviteText(code: string) {
   const link = `${window.location.origin}/field?code=${encodeURIComponent(code)}`;
   return [
-    "🚓 *כניסה למערכת הסריקה – חולון*",
+    "🚓 *כניסה ל\"סריקה בטוחה\" – חולון*",
     "",
     `🔑 קוד משמרת: *${code}*`,
     `🔗 קישור כניסה: ${link}`,

@@ -3,13 +3,13 @@ import express from "express";
 import { ScanStatus } from "@prisma/client";
 import { prisma } from "./db.js";
 import { getBuildingsPayload, importBuildings } from "./buildings.js";
-import { parseAddressFile } from "./addressParser.js";
+import { distanceM, parseAddressFile } from "./addressParser.js";
 import { addSseClient, broadcast, broadcastTo, disconnectCommanders, disconnectStaleField } from "./sync.js";
 import {
   AuthError, CODE_RE, authOf, checkCommanderPin, checkRate, clearAttempts, failAttempt, getShiftConfig, issueToken, normalizeCode,
   randomCode, requireAuth, safeEqual, setCommanderPin, setShiftCode, superAdminKey, usingDefaultPin,
 } from "./auth.js";
-import { fmtDuration, recomputeCompletion } from "./sector.js";
+import { fmtDuration, isStreetCenterId, recomputeCompletion } from "./sector.js";
 
 export const api = Router();
 
@@ -257,7 +257,7 @@ api.post(
 /* ---------- זירות / מוקדי נפילה ---------- */
 
 const sceneSelect = {
-  id: true, name: true, address: true, centerLat: true, centerLng: true, radius: true, streets: true,
+  id: true, name: true, address: true, centerLat: true, centerLng: true, radius: true, streets: true, extraBuildingIds: true,
   createdBy: true, team: true, createdAt: true, updatedAt: true, closedAt: true,
   forceStatus: true, forceUnit: true, forceTeam: true, forceMembers: true, forceBy: true, forceUpdatedAt: true,
   clearedAt: true, clearedBy: true,
@@ -617,7 +617,8 @@ api.post("/buildings/:buildingId/status", h(async (req, res) => {
   const sceneIds: string[] = Array.isArray(req.body?.sceneIds)
     ? [...new Set(req.body.sceneIds.map(String))].slice(0, 20) as string[]
     : [];
-  if (!sceneIds.length) throw new HttpError(400, "הבניין אינו בגזרת סריקה של זירה פתוחה");
+  const extend = !!req.body?.extend;
+  if (!sceneIds.length && !extend) throw new HttpError(400, "הבניין אינו בגזרת סריקה של זירה פתוחה");
   const raw = req.body?.status;
   const status: ScanStatus | null = raw === null || raw === "NONE" ? null : (raw as ScanStatus);
   if (status !== null && !Object.values(ScanStatus).includes(status)) throw new HttpError(400, "סטטוס לא תקין");
@@ -628,11 +629,34 @@ api.post("/buildings/:buildingId/status", h(async (req, res) => {
   const note = status === null ? null : str(req.body?.note, 1000);
   const force = !!req.body?.force;
 
-  const [scenes, building] = await Promise.all([
+  if (!sceneIds.length && status === null) throw new HttpError(400, "אין סימון לאפס");
+  const [scenesFound, building] = await Promise.all([
     prisma.scene.findMany({ where: { id: { in: sceneIds }, closedAt: null }, select: { id: true } }),
-    prisma.building.findUnique({ where: { id: buildingId }, select: { id: true } }),
+    prisma.building.findUnique({ where: { id: buildingId }, select: { id: true, lat: true, lng: true, street: true, houseNumber: true } }),
   ]);
-  if (!building) throw new HttpError(404, "הבניין לא נמצא");
+  if (!building || isStreetCenterId(buildingId)) throw new HttpError(404, "הבניין לא נמצא");
+  let scenes = scenesFound;
+  if (!sceneIds.length) {
+    /* הרחבת שטח – דיווח כוח על כתובת מחוץ לגזרה: המבנה מצורף לזירה המבוקשת / הקרובה */
+    const open = await prisma.scene.findMany({
+      where: { closedAt: null },
+      select: { id: true, name: true, address: true, centerLat: true, centerLng: true, extraBuildingIds: true },
+    });
+    if (!open.length) throw new HttpError(409, "אין זירת נפילה פתוחה – לא ניתן לדווח");
+    const wanted = str(req.body?.extendSceneId, 60);
+    const target =
+      open.find((x) => x.id === wanted) ??
+      open
+        .map((x) => ({ x, d: distanceM(x.centerLat, x.centerLng, building.lat, building.lng) }))
+        .sort((a, b) => a.d - b.d)[0].x;
+    if (!target.extraBuildingIds.includes(buildingId)) {
+      await prisma.scene.update({ where: { id: target.id }, data: { extraBuildingIds: { push: buildingId } } });
+      const addr = building.street ? `${building.street}${building.houseNumber ? " " + building.houseNumber : ""}` : "מבנה ללא כתובת";
+      const d = Math.round(distanceM(target.centerLat, target.centerLng, building.lat, building.lng));
+      await logScene(target.id, "extension", `➕ הרחבת שטח: ${addr} (${d} מ' מהמוקד) נוספה לגזרה`, actor);
+    }
+    scenes = [{ id: target.id }];
+  }
   if (!scenes.length) throw new HttpError(409, "הזירה נסגרה – לא ניתן לעדכן");
   const ids = scenes.map((s) => s.id);
 

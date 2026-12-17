@@ -1,11 +1,12 @@
 import { useMemo } from "react";
 import type { Building, Scene, StatusRow } from "./types";
-import { sectorMembers } from "./geo";
+import { distanceM, sectorMembers } from "./geo";
 import { statusKey } from "./store";
 
 export interface Member {
   b: Building;
   d: number;
+  ext?: boolean; // הרחבת שטח – נוסף ע"י כוח בשטח מחוץ לגזרה המקורית
 }
 
 export interface Ops {
@@ -14,6 +15,7 @@ export interface Ops {
   buildingScenes: Map<string, string[]>; // בניין -> זירות שהוא בגזרתן
   statusById: Map<string, StatusRow>; // הסטטוס העדכני של הבניין מבין הזירות
   sectorIds: Set<string>;
+  extIds: Set<string>; // מבנים שנוספו כהרחבת שטח
   hot: Scene[]; // זירות ללא כוח
 }
 
@@ -23,16 +25,27 @@ export function useOps(buildings: Building[], scenesMap: Map<string, Scene>, sta
     [scenesMap]
   );
   // חישוב גזרות – תלוי רק בהגדרת הגזרה (לא בסטטוסים)
-  const sectorKey = scenes.map((s) => `${s.id}:${s.centerLat}:${s.centerLng}:${s.radius}:${s.streets.join("|")}`).join(";");
-  const { members, buildingScenes, sectorIds } = useMemo(() => {
+  const sectorKey = scenes.map((s) => `${s.id}:${s.centerLat}:${s.centerLng}:${s.radius}:${s.streets.join("|")}:${(s.extraBuildingIds ?? []).join("|")}`).join(";");
+  const { members, buildingScenes, sectorIds, extIds } = useMemo(() => {
     const members = new Map<string, Member[]>();
     const buildingScenes = new Map<string, string[]>();
+    const extIds = new Set<string>();
+    const byId = new Map(buildings.map((b) => [b.id, b]));
     for (const s of scenes) {
-      const list = sectorMembers(buildings, s).map(({ b, d }) => ({ b, d }));
+      const list: Member[] = sectorMembers(buildings, s).map(({ b, d }) => ({ b, d }));
+      if (s.extraBuildingIds?.length) {
+        const have = new Set(list.map((m) => m.b.id));
+        for (const id of s.extraBuildingIds) {
+          const b = byId.get(id);
+          if (!b || have.has(id)) continue;
+          list.push({ b, d: distanceM(s.centerLat, s.centerLng, b.lat, b.lng), ext: true });
+          extIds.add(id);
+        }
+      }
       members.set(s.id, list);
       for (const { b } of list) (buildingScenes.get(b.id) ?? buildingScenes.set(b.id, []).get(b.id)!).push(s.id);
     }
-    return { members, buildingScenes, sectorIds: new Set(buildingScenes.keys()) };
+    return { members, buildingScenes, sectorIds: new Set(buildingScenes.keys()), extIds };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [buildings, sectorKey]);
 
@@ -47,7 +60,7 @@ export function useOps(buildings: Building[], scenesMap: Map<string, Scene>, sta
   }, [statuses, scenesMap]);
 
   const hot = useMemo(() => scenes.filter((s) => s.forceStatus === "NONE"), [scenes]);
-  return { scenes, members, buildingScenes, statusById, sectorIds, hot };
+  return { scenes, members, buildingScenes, statusById, sectorIds, extIds, hot };
 }
 
 /** סטטוס בניין בהקשר של זירה מסוימת */

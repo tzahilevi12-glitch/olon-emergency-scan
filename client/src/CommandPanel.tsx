@@ -56,6 +56,7 @@ export function CommandPanel(p: Props) {
     [list, p.statusOf]
   );
   const pending = useMemo(() => list.filter(({ b }) => !p.statusOf(b.id)?.status).sort((a, b) => sortByAddress(a.b, b.b)), [list, p.statusOf]);
+  const extList = useMemo(() => list.filter((m) => m.ext).sort((a, b) => sortByAddress(a.b, b.b)), [list]);
   const pendingByStreet = useMemo(() => streetProgress(pending, p.statusOf), [pending, p.statusOf]);
 
   const TABS: { k: Tab; label: string; badge?: number; alert?: boolean }[] = [
@@ -234,14 +235,14 @@ export function CommandPanel(p: Props) {
           <SecHead title="🔴 נפילות ודאיות" n={damage.length} alert={damage.length > 0} />
           <ul className="c2-list">
             {damage.length === 0 && <li className="empty-state">✅ לא דווחה נפילה ודאית במבנים</li>}
-            {damage.map(({ b }) => {
+            {damage.map(({ b, ext }) => {
               const st = p.statusOf(b.id)!;
               const scenes = (ops.buildingScenes.get(b.id) ?? []).map((id) => ops.scenes.find((s) => s.id === id)?.address).filter(Boolean);
               return (
                 <li key={b.id}>
                   <button className="damage-row" onClick={() => p.onFocusBuilding(b)}>
                     <div className="street-row-top">
-                      <b>🔴 {addressLabel(b)}</b>
+                      <b>🔴 {addressLabel(b)}{ext && <span className="ext-tag">➕ הרחבת שטח</span>}</b>
                       <small>{fmtTime(st.updatedAt)} ({timeAgo(st.updatedAt)})</small>
                     </div>
                     {st.tags.length > 0 && <div className="tags-inline">{st.tags.map((t) => <span key={t}>{t}</span>)}</div>}
@@ -258,6 +259,34 @@ export function CommandPanel(p: Props) {
           </div>
         )}
 
+        {show("damage") && extList.length > 0 && (
+          <div className="c2-sec c2-sec-ext">
+            <SecHead title="➕ הרחבת שטח – דיווחי כוחות מחוץ לגזרה" n={extList.length} />
+            <ul className="c2-list">
+              {extList.map(({ b }) => {
+                const st = p.statusOf(b.id);
+                return (
+                  <li key={b.id}>
+                    <button className="damage-row ext-row" onClick={() => p.onFocusBuilding(b)}>
+                      <div className="street-row-top">
+                        <b>
+                          {st?.status ? STATUS_META[st.status].emoji : STATUS_META.NONE.emoji} {addressLabel(b)}
+                        </b>
+                        {st && <small>{fmtTime(st.updatedAt)}</small>}
+                      </div>
+                      <div className="small muted">
+                        {st?.status ? STATUS_META[st.status].label : "ממתין לסריקה"}
+                        {st ? ` · 👤 ${reporterLine(st)}` : ""}
+                      </div>
+                      {st?.note && <div className="small">📝 {st.note}</div>}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+
         {show("tasks") && (
           <div className="c2-sec c2-sec-tasks">
           
@@ -271,8 +300,9 @@ export function CommandPanel(p: Props) {
                   {g.street} <small>({g.items.length})</small>
                 </h4>
                 <div className="task-chips">
-                  {g.items.map(({ b }) => (
-                    <button key={b.id} className="task-chip" onClick={() => p.onFocusBuilding(b)}>
+                  {g.items.map(({ b, ext }) => (
+                    <button key={b.id} className={`task-chip ${ext ? "is-ext" : ""}`} onClick={() => p.onFocusBuilding(b)}>
+                      {ext && "➕ "}
                       {STATUS_META.NONE.emoji} {b.street ? b.houseNumber ?? "ללא מס'" : addressLabel(b)}
                     </button>
                   ))}

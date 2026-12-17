@@ -21,6 +21,7 @@ export interface Scene {
   centerLng: number;
   radius: number | null;
   streets: string[];
+  extraBuildingIds?: string[]; // הרחבת שטח – מבנים שנוספו ע"י כוחות בשטח
   createdBy: string;
   team: string;
   createdAt: string;
